@@ -219,10 +219,10 @@ Sums sumsOf(std::vector<Slot>& runs) {
 QString progressLine(std::vector<Slot>& runs) {
     const Sums s = sumsOf(runs);
     const geo::ValueToStringConverter converter{geo::ValueFormatSettings{}};
-    const double downloadKb = static_cast<double>(s.downloadSize) / 1024; // :317
+    const double downloadKb = static_cast<double>(s.downloadSize) / 1024; // :322
     return Tr::tr("%1  z%2  %3/%4 (%5)  downloaded %6 tiles %7  left ~%8 ~%9")
         .arg(runs.front().label)
-        .arg(s.zoom + 1) // :321 'z' + IntToStr(VZoom + 1)
+        .arg(s.zoom) // legacy :327 shows VZoom + 1; here the zoom is 0-based, as --zooms and the sources
         .arg(s.processed)
         .arg(s.total)
         .arg(region::percentText(s.total, s.processed))

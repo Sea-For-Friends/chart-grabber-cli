@@ -110,8 +110,8 @@ Sentinel-2 Cloudless 2025 (EOX)
    14   15     20    20     0.0%            0.0%  ~400.0 KB (assumed)
    15   16     70    70     0.0%            0.0%    ~1.4 MB (assumed)
 total         100   100                             ~2.0 MB (assumed)
-Sentinel-2 Cloudless 2025 (EOX)  z11  0/100 (0%)  downloaded 0 tiles 0.0 KB  left ~~ Kb ~~
-Sentinel-2 Cloudless 2025 (EOX)  z16  100/100 (100%)  downloaded 100 tiles 479.2 KB  left ~0.0 KB ~00:00:00
+Sentinel-2 Cloudless 2025 (EOX)  z10  0/100 (0%)  downloaded 0 tiles 0.0 KB  left ~~ Kb ~~
+Sentinel-2 Cloudless 2025 (EOX)  z15  100/100 (100%)  downloaded 100 tiles 479.2 KB  left ~0.0 KB ~00:00:00
 Sentinel-2 Cloudless 2025 (EOX)
  zoom  tiles  present  marked missing  missing      size
    10      1        1               0        0   15.1 KB
@@ -133,7 +133,7 @@ written: …/charts/Sentinel2-Cloudless-2025.mbtiles  100 tiles  564.0 KB
   50° 44.4' N is 50.74, 1° 20.4' W is -1.34.
 - A tile is a 256 × 256 pixel picture. A zoom level is a scale step: level 0 shows the whole world in one tile, and
   each next level has twice the detail and four times as many tiles. Levels are counted from 0, as OpenCPN counts
-  them; the `z+1` column and the `z11` in the progress line count the same levels from 1. (Since 2026.11.1 the column
+  them; the `z+1` column counts the same levels from 1, the `z10` in the progress line from 0. (Since 2026.11.1 the column
   is named `z+1`; 2026.10.x prints `SAS z` there.)
 - At 50° N one pixel is about 97 m at level 10, 6 m at level 14, 1.5 m at level 16 and 0.75 m at level 17. Levels
   10–14 suit a passage, 15–17 an anchorage or a harbour.
@@ -144,7 +144,7 @@ written: …/charts/Sentinel2-Cloudless-2025.mbtiles  100 tiles  564.0 KB
 - The first table is the estimate (section 3). The second is the fill report: per level, how many tiles are now in
   the cache, how many the server marked as not existing, and how many are still missing. `missing` tiles are ones
   the server did not deliver, for example where it has no picture; `-v` shows the server's answer for each tile.
-- The progress line reads: source, level being worked (counted from 1), tiles checked of all tiles (percent), tiles
+- The progress line reads: source, level being worked (counted from 0), tiles checked of all tiles (percent), tiles
   and bytes downloaded by this run, and the estimated bytes and time left. In a terminal it is rewritten once a
   second. When the output is not a terminal, as here, a line is printed every 30 seconds and once at the end, so a
   short run shows the first and the last. At the start it shows `left ~~ Kb ~~` until there is something to measure.
@@ -211,7 +211,7 @@ EMODnet Bathymetry (world)
     7    8      1     1     0.0%            0.0%  ~20.0 KB (assumed)
 total           2     2                           ~40.0 KB (assumed)
 warning: "EMODnet Bathymetry (world)": not for navigation. This source is not an official nautical chart; do not use it to navigate.
-EMODnet Bathymetry (world)  z7  0/2 (0%)  downloaded 0 tiles 0.0 KB  left ~~ Kb ~~
+EMODnet Bathymetry (world)  z6  0/2 (0%)  downloaded 0 tiles 0.0 KB  left ~~ Kb ~~
 …
 ```
 
@@ -253,8 +253,8 @@ Pressing Ctrl-C saves the download state and leaves no half-written chart file:
 ```
 $ chart-grabber-cli run --maps="$MAPS" --source="Sentinel-2 Cloudless 2025 (EOX)" --bbox=-1.34,50.74,-1.24,50.78 --zooms=10-17 --out=charts/ --overwrite
 …
-Sentinel-2 Cloudless 2025 (EOX)  z11  0/1216 (0%)  downloaded 0 tiles 0.0 KB  left ~~ Kb ~~
-Sentinel-2 Cloudless 2025 (EOX)  z17  225/1216 (19%)  downloaded 125 tiles 270.1 KB  left ~2.1 MB ~00:01:28
+Sentinel-2 Cloudless 2025 (EOX)  z10  0/1216 (0%)  downloaded 0 tiles 0.0 KB  left ~~ Kb ~~
+Sentinel-2 Cloudless 2025 (EOX)  z16  225/1216 (19%)  downloaded 125 tiles 270.1 KB  left ~2.1 MB ~00:01:28
 warning: session saved; run the same command again to continue
 warning: to continue from this file: resume …/AutoSave/c490d7b70273/{92122135-6B15-4800-AA9E-3E48C556DA17}/final.sls
 ```
@@ -268,9 +268,9 @@ $ chart-grabber-cli run --maps="$MAPS" --source="Sentinel-2 Cloudless 2025 (EOX)
    17     18    888   888     0.0%            0.0%      ~2.9 MB
 total          1216  1216                               ~3.1 MB
 warning: continuing the session of 2026-10-18 16:24:11
-Sentinel-2 Cloudless 2025 (EOX)  z17  225/1216 (19%)  downloaded 125 tiles 270.1 KB  left ~2.1 MB ~00:01:28
+Sentinel-2 Cloudless 2025 (EOX)  z16  225/1216 (19%)  downloaded 125 tiles 270.1 KB  left ~2.1 MB ~00:01:28
 …
-Sentinel-2 Cloudless 2025 (EOX)  z18  1216/1216 (100%)  downloaded 1116 tiles 2.7 MB  left ~0.0 KB ~00:00:00
+Sentinel-2 Cloudless 2025 (EOX)  z17  1216/1216 (100%)  downloaded 1116 tiles 2.7 MB  left ~0.0 KB ~00:00:00
 Sentinel-2 Cloudless 2025 (EOX)
  zoom  tiles  present  marked missing  missing      size
 …
@@ -296,14 +296,14 @@ only; make the chart afterwards with `export` or `run`. A `download` of the area
 ```
 $ chart-grabber-cli download --maps="$MAPS" --source="Sentinel-2 Cloudless 2025 (EOX)" --bbox=-1.24,50.75,-1.20,50.775 --zooms=17
 …
-Sentinel-2 Cloudless 2025 (EOX)  z18  1/256 (0%)  downloaded 0 tiles 0.0 KB  left ~~ Kb ~00:00:00
-Sentinel-2 Cloudless 2025 (EOX)  z18  70/256 (27%)  downloaded 65 tiles 63.3 KB  left ~181.1 KB ~00:00:26
+Sentinel-2 Cloudless 2025 (EOX)  z17  1/256 (0%)  downloaded 0 tiles 0.0 KB  left ~~ Kb ~00:00:00
+Sentinel-2 Cloudless 2025 (EOX)  z17  70/256 (27%)  downloaded 65 tiles 63.3 KB  left ~181.1 KB ~00:00:26
 warning: session saved; run the same command again to continue
 warning: to continue from this file: resume …/AutoSave/b0ceb7d4240b/{92122135-6B15-4800-AA9E-3E48C556DA17}/final.sls
 $ chart-grabber-cli resume --maps="$MAPS" ~/.local/share/chart-grabber/AutoSave/b0ceb7d4240b/{92122135-6B15-4800-AA9E-3E48C556DA17}/final.sls
 warning: continuing the session of 2026-10-18 16:27:06
-Sentinel-2 Cloudless 2025 (EOX)  z18  70/256 (27%)  downloaded 65 tiles 63.3 KB  left ~181.1 KB ~00:00:26
-Sentinel-2 Cloudless 2025 (EOX)  z18  256/256 (100%)  downloaded 240 tiles 231.8 KB  left ~0.0 KB ~00:00:00
+Sentinel-2 Cloudless 2025 (EOX)  z17  70/256 (27%)  downloaded 65 tiles 63.3 KB  left ~181.1 KB ~00:00:26
+Sentinel-2 Cloudless 2025 (EOX)  z17  256/256 (100%)  downloaded 240 tiles 231.8 KB  left ~0.0 KB ~00:00:00
 Sentinel-2 Cloudless 2025 (EOX)
  zoom  tiles  present  marked missing  missing      size
    17    256      256               0        0  248.5 KB
@@ -455,7 +455,7 @@ same command again to continue. A proxy that does not answer:
 ```
 $ chart-grabber-cli download --maps="$MAPS" --source="Sentinel-2 Cloudless 2025 (EOX)" --bbox=-1.40,50.70,-1.38,50.71 --zooms=17 --proxy=http://127.0.0.1:3128 --stall-timeout=20
 …
-Sentinel-2 Cloudless 2025 (EOX)  z18  0/48 (0%)  downloaded 0 tiles 0.0 KB  left ~~ Kb ~~
+Sentinel-2 Cloudless 2025 (EOX)  z17  0/48 (0%)  downloaded 0 tiles 0.0 KB  left ~~ Kb ~~
 error: no progress for 20 s: Downloading...
 warning: session saved; run the same command again to continue
 warning: to continue from this file: resume …/AutoSave/043be990885f/{92122135-6B15-4800-AA9E-3E48C556DA17}/final.sls
