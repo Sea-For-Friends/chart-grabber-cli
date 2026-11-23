@@ -186,8 +186,8 @@ Tutorial XYZ
  zoom  z+1  tiles  bbox  present  marked missing          to download
 …
 total             7     7                           ~140.0 KB (assumed)
-Tutorial XYZ  z13  0/7 (0%)  downloaded 0 tiles 0.0 KB  left ~~ Kb ~~
-Tutorial XYZ  z15  7/7 (100%)  downloaded 7 tiles 2.7 KB  left ~0.0 KB ~00:00:00
+Tutorial XYZ  z12  0/7 (0%)  downloaded 0 tiles 0.0 KB  left ~~ Kb ~~
+Tutorial XYZ  z14  7/7 (100%)  downloaded 7 tiles 2.7 KB  left ~0.0 KB ~00:00:00
 Tutorial XYZ
  zoom  tiles  present  marked missing  missing    size
    12      1        1               0        0  0.4 KB
@@ -496,11 +496,11 @@ frame used. The source in `lag/` points its tiles at a path where the newest fra
 $ chart-grabber-cli download --maps=lag --cache=lag-cache --source="Tutorial lagging frames" --bbox=-1.30,50.76,-1.28,50.77 --zooms=12 --format=tsv
 snapshot	{7E1D0A00-3C5B-4F21-9A60-000000000008}	2026-10-24T16:20:00Z	2026-10-24T16:20:00Z	
 estimate	{7E1D0A00-3C5B-4F21-9A60-000000000008}	12	1	1	0.0000	0.0000	20480	1	20480
-Tutorial lagging frames  z13  0/1 (0%)  downloaded 0 tiles 0.0 KB  left ~~ Kb ~~
-Tutorial lagging frames  z13  1/1 (100%)  downloaded 0 tiles 0.0 KB  left ~~ Kb ~00:00:00
+Tutorial lagging frames  z12  0/1 (0%)  downloaded 0 tiles 0.0 KB  left ~~ Kb ~~
+Tutorial lagging frames  z12  1/1 (100%)  downloaded 0 tiles 0.0 KB  left ~~ Kb ~00:00:00
 warning: the newest frame 2026-10-24 16:20 UTC of "Tutorial lagging frames" is not served yet; using the previous frame 2026-10-24 16:10 UTC
 snapshot	{7E1D0A00-3C5B-4F21-9A60-000000000008}	2026-10-24T16:10:00Z	2026-10-24T16:10:00Z	
-Tutorial lagging frames  z13  1/1 (100%)  downloaded 1 tiles 0.4 KB  left ~0.0 KB ~00:00:00
+Tutorial lagging frames  z12  1/1 (100%)  downloaded 1 tiles 0.4 KB  left ~0.0 KB ~00:00:00
 fill	{7E1D0A00-3C5B-4F21-9A60-000000000008}	12	1	1	0	0	400
 ```
 
@@ -542,8 +542,8 @@ Tutorial depth
 total           1     1                           ~20.0 KB (assumed)
 warning: "Tutorial depth": the provider's terms of use may not allow downloading tiles for offline use. Read https://example.org/terms before downloading; you are responsible for complying.
 warning: "Tutorial depth": not for navigation. This source is not an official nautical chart; do not use it to navigate.
-Tutorial depth  z13  0/1 (0%)  downloaded 0 tiles 0.0 KB  left ~~ Kb ~~
-Tutorial depth  z13  1/1 (100%)  downloaded 1 tiles 0.4 KB  left ~0.0 KB ~00:00:00
+Tutorial depth  z12  0/1 (0%)  downloaded 0 tiles 0.0 KB  left ~~ Kb ~~
+Tutorial depth  z12  1/1 (100%)  downloaded 1 tiles 0.4 KB  left ~0.0 KB ~00:00:00
 …
 ```
 

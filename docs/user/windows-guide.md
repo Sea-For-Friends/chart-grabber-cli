@@ -185,14 +185,14 @@ the same zoom level counted from 1; OpenCPN and this guide count from 0.
 **Make the chart.** `run` downloads the tiles and writes the chart file. The folder for `--out` must exist:
 
 ```
-PS> mkdir charts
+PS> mkdir charts | Out-Null
 PS> chart-grabber-cli run --maps="$maps" --source="Sentinel-2 Cloudless 2025 (EOX)" --bbox=-1.34,50.74,-1.24,50.78 --zooms=10-15 --out=charts\
 Sentinel-2 Cloudless 2025 (EOX)
  zoom  z+1  tiles  bbox  present  marked missing          to download
 …
 total           100   100                             ~2.0 MB (assumed)
-Sentinel-2 Cloudless 2025 (EOX)  z11  0/100 (0%)  downloaded 0 tiles 0.0 KB  left ~~ Kb ~~
-Sentinel-2 Cloudless 2025 (EOX)  z16  100/100 (100%)  downloaded 100 tiles 479.2 KB  left ~0.0 KB ~00:00:00
+Sentinel-2 Cloudless 2025 (EOX)  z10  0/100 (0%)  downloaded 0 tiles 0.0 KB  left ~~ Kb ~~
+Sentinel-2 Cloudless 2025 (EOX)  z15  100/100 (100%)  downloaded 100 tiles 479.2 KB  left ~0.0 KB ~00:00:00
 Sentinel-2 Cloudless 2025 (EOX)
  zoom  tiles  present  marked missing  missing      size
    10      1        1               0        0   15.1 KB
@@ -206,7 +206,7 @@ Sentinel-2 Cloudless 2025 (EOX)  export  100%
 written: C:/Users/builder/charts/Sentinel2-Cloudless-2025.mbtiles  100 tiles  564.0 KB
 ```
 
-- The progress line shows the source, the level being worked on (counted from 1), the tiles done of all tiles, the
+- The progress line shows the source, the level being worked on (counted from 0), the tiles done of all tiles, the
   bytes downloaded and an estimate of the time left. In a console window it is rewritten in place. When the output goes
   to a file or a pipe, it is printed every 30 seconds and once at the end.
 - The second table is the fill report. `missing` counts tiles the server did not deliver; `-v` shows the server's
@@ -265,8 +265,8 @@ with exit code 130. Ctrl-Break does the same. A big area takes a long time, and 
 ```
 PS> chart-grabber-cli run --maps="$maps" --source="Sentinel-2 Cloudless 2025 (EOX)" --bbox=-1.34,50.74,-1.24,50.78 --zooms=10-17 --out=charts\ --overwrite
 …
-Sentinel-2 Cloudless 2025 (EOX)  z11  0/1216 (0%)  downloaded 0 tiles 0.0 KB  left ~~ Kb ~~
-Sentinel-2 Cloudless 2025 (EOX)  z17  317/1216 (26%)  downloaded 317 tiles 1.1 MB  left ~3.3 MB ~00:01:25
+Sentinel-2 Cloudless 2025 (EOX)  z10  0/1216 (0%)  downloaded 0 tiles 0.0 KB  left ~~ Kb ~~
+Sentinel-2 Cloudless 2025 (EOX)  z16  317/1216 (26%)  downloaded 317 tiles 1.1 MB  left ~3.3 MB ~00:01:25
 warning: session saved; run the same command again to continue
 warning: to continue from this file: resume C:/Users/builder/AppData/Local/chart-grabber/AutoSave/c490d7b70273/{92122135-6B15-4800-AA9E-3E48C556DA17}/final.sls
 ```
@@ -277,9 +277,9 @@ To continue, run the same command again (press the Up arrow to bring it back):
 PS> chart-grabber-cli run --maps="$maps" --source="Sentinel-2 Cloudless 2025 (EOX)" --bbox=-1.34,50.74,-1.24,50.78 --zooms=10-17 --out=charts\ --overwrite
 …
 warning: continuing the session of 2026-10-23 21:19:54
-Sentinel-2 Cloudless 2025 (EOX)  z17  317/1216 (26%)  downloaded 317 tiles 1.1 MB  left ~3.3 MB ~00:01:25
+Sentinel-2 Cloudless 2025 (EOX)  z16  317/1216 (26%)  downloaded 317 tiles 1.1 MB  left ~3.3 MB ~00:01:25
 …
-Sentinel-2 Cloudless 2025 (EOX)  z18  1216/1216 (100%)  downloaded 1216 tiles 3.2 MB  left ~0.0 KB ~00:00:00
+Sentinel-2 Cloudless 2025 (EOX)  z17  1216/1216 (100%)  downloaded 1216 tiles 3.2 MB  left ~0.0 KB ~00:00:00
 …
 Sentinel-2 Cloudless 2025 (EOX)  export  100%
 written: C:/Users/builder/charts/Sentinel2-Cloudless-2025.mbtiles  1216 tiles  3.9 MB
@@ -298,15 +298,15 @@ put it in quotes:
 ```
 PS> chart-grabber-cli download --maps="$maps" --source="Sentinel-2 Cloudless 2025 (EOX)" --bbox=-1.24,50.75,-1.20,50.775 --zooms=17
 …
-Sentinel-2 Cloudless 2025 (EOX)  z18  173/256 (68%)  downloaded 162 tiles 157.9 KB  left ~80.9 KB ~00:00:07
+Sentinel-2 Cloudless 2025 (EOX)  z17  173/256 (68%)  downloaded 162 tiles 157.9 KB  left ~80.9 KB ~00:00:07
 warning: session saved; run the same command again to continue
 warning: to continue from this file: resume C:/Users/builder/AppData/Local/chart-grabber/AutoSave/b0ceb7d4240b/{92122135-6B15-4800-AA9E-3E48C556DA17}/final.sls
 PS> Get-ChildItem "$env:LOCALAPPDATA\chart-grabber\AutoSave" -Recurse -Filter final.sls | Select-Object -ExpandProperty FullName
 C:\Users\builder\AppData\Local\chart-grabber\AutoSave\b0ceb7d4240b\{92122135-6B15-4800-AA9E-3E48C556DA17}\final.sls
 PS> chart-grabber-cli resume --maps="$maps" "$env:LOCALAPPDATA\chart-grabber\AutoSave\b0ceb7d4240b\{92122135-6B15-4800-AA9E-3E48C556DA17}\final.sls"
 warning: continuing the session of 2026-10-23 21:21:30
-Sentinel-2 Cloudless 2025 (EOX)  z18  173/256 (68%)  downloaded 162 tiles 157.9 KB  left ~80.9 KB ~00:00:07
-Sentinel-2 Cloudless 2025 (EOX)  z18  256/256 (100%)  downloaded 240 tiles 231.8 KB  left ~0.0 KB ~00:00:00
+Sentinel-2 Cloudless 2025 (EOX)  z17  173/256 (68%)  downloaded 162 tiles 157.9 KB  left ~80.9 KB ~00:00:07
+Sentinel-2 Cloudless 2025 (EOX)  z17  256/256 (100%)  downloaded 240 tiles 231.8 KB  left ~0.0 KB ~00:00:00
 Sentinel-2 Cloudless 2025 (EOX)
  zoom  tiles  present  marked missing  missing      size
    17    256      256               0        0  248.5 KB
@@ -333,6 +333,7 @@ Out=charts/solent-job.mbtiles
 [Download]
 Threads=2
 PS> chart-grabber-cli run --job=solent.conf --maps="$maps"
+…
 warning: --threads 2 lowered to 1: the source allows 1 connections
 …
 Sentinel-2 Cloudless 2025 (EOX)  export  100%
@@ -404,7 +405,7 @@ there:
 ```
 PS> chart-grabber-cli download --maps="$maps" --source="Sentinel-2 Cloudless 2025 (EOX)" --bbox=-1.34,50.74,-1.24,50.78 --zooms=10-12 --datadir=C:\cg\data-test
 …
-Sentinel-2 Cloudless 2025 (EOX)  z13  4/4 (100%)  downloaded 4 tiles 41.2 KB  left ~0.0 KB ~00:00:00
+Sentinel-2 Cloudless 2025 (EOX)  z12  4/4 (100%)  downloaded 4 tiles 41.2 KB  left ~0.0 KB ~00:00:00
 …
 PS> Get-ChildItem C:\cg\data-test -Name
 AutoSave
@@ -501,6 +502,7 @@ error: no connection to the server for 2 tiles in a row: Error connecting to ser
 Wait 5 seconds...
 warning: session saved; run the same command again to continue
 warning: to continue from this file: resume C:/Users/builder/AppData/Local/chart-grabber/AutoSave/043be990885f/{92122135-6B15-4800-AA9E-3E48C556DA17}/final.sls
+…
 ```
 
 Without `--max-connection-errors` the program tries 60 tiles in a row first. Fix the connection, then run the same
