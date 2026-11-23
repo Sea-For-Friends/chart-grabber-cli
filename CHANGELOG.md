@@ -8,6 +8,9 @@ progress line or `--version` always gets an entry here.
 
 ## [Unreleased]
 
+### Changed
+- The progress line of `download` shows the zoom as `--zooms` does (0-based): `--zooms=19-20` prints `z19` and `z20`, not `z20` and `z21`.
+
 ## [2026.11.3] — 2026-11-13
 
 ### Added

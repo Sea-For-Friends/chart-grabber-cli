@@ -877,8 +877,9 @@ TEST_F(RunnerTest, AppClosingIsTermination) {
 // ---- progress and log ----------------------------------------------------------------------------------
 
 // The worker log reaches the console and the progress line is made of the sums over the runs: processed 3 + 4
-// of 10 + 10, downloaded 2 + 1 tiles, the highest zoom (0-based 6) shown as z7 (legacy shows VZoom + 1,
-// frm_ProgressDownload.pas:321). The line starts with the source's name, not with the ResolvedSource name
+// of 10 + 10, downloaded 2 + 1 tiles, the highest zoom shown 0-based as z6 (legacy shows VZoom + 1,
+// frm_ProgressDownload.pas:321, a deliberate difference). The line starts with the source's name, not with
+// the ResolvedSource name
 // ("Src", the MBTiles name, which `download` leaves empty).
 TEST_F(RunnerTest, LogLinesAndTheSummedProgressLineReachTheConsole) {
     auto a = std::make_shared<Scripted>();
@@ -898,7 +899,28 @@ TEST_F(RunnerTest, LogLinesAndTheSummedProgressLineReachTheConsole) {
     const QString text = err_.text();
     EXPECT_TRUE(text.contains(QStringLiteral("line from a")));
     EXPECT_TRUE(text.contains(QStringLiteral("line from b")));
-    EXPECT_TRUE(text.contains(QStringLiteral("Chart Name  z7  7/20 (35%)  downloaded 3 tiles ")));
+    EXPECT_TRUE(text.contains(QStringLiteral("Chart Name  z6  7/20 (35%)  downloaded 3 tiles ")));
+}
+
+// --zooms=19-20: the progress line names the zooms 19 and 20, as the option and the URL {z} do.
+TEST_F(RunnerTest, ProgressLineShowsZoom19AsGiven) {
+    auto a = std::make_shared<Scripted>();
+    a->processedV = 1;
+    a->zoomV = 19;
+    a->complete();
+    starter_->prepared = {a};
+    EXPECT_EQ(run(fast()), DownloadOutcome::Completed);
+    EXPECT_TRUE(err_.text().contains(QStringLiteral("Chart Name  z19  ")));
+}
+
+TEST_F(RunnerTest, ProgressLineShowsZoom20AsGiven) {
+    auto a = std::make_shared<Scripted>();
+    a->processedV = 1;
+    a->zoomV = 20;
+    a->complete();
+    starter_->prepared = {a};
+    EXPECT_EQ(run(fast()), DownloadOutcome::Completed);
+    EXPECT_TRUE(err_.text().contains(QStringLiteral("Chart Name  z20  ")));
 }
 
 // The final line is made of the final counters (processed == total): 100%.
