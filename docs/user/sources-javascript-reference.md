@@ -16,7 +16,8 @@ A script is JavaScript in a source file `*.source.json`. Put it in the key `scri
 
 The script must define one global function, `getUrl(tile, ctx)`. The program calls it once for each tile. Code outside
 the function (top-level code) runs once for each download worker, before its first tile. A worker is one connection to the
-server. The names `template` and `http` do not work in top-level code. They work inside `getUrl` only.
+server. The program also runs the top-level code once when it checks the source. A `log()` call at the top level prints twice
+for one `probe`. The names `template` and `http` do not work in top-level code. They work inside `getUrl` only.
 
 The language is ECMAScript as the Qt QJSEngine runs it. It is a classic script, not a module. Variables that you
 declare at the top level belong to one worker. Another worker does not see them. Use [`shared`](#shared) to share values.
@@ -127,8 +128,9 @@ var key = shared.locked(function () {
 ## `pascal`
 
 `pascal` has helpers whose result differs from the obvious JavaScript. They give the same results as the Pascal functions
-of the same name, so that a script that you move from a `.zmp` keeps its URLs. Every argument must be of the right type,
-or the call throws `pascal.<name>: numeric argument expected`.
+of the same name, so that a script that you move from a `.zmp` keeps its URLs. The program checks the numeric arguments.
+A number argument that is not a number throws `pascal.<name>: numeric argument expected`. The program converts the string
+arguments with `String()`.
 
 | Call | Result | Example |
 |---|---|---|
@@ -139,10 +141,11 @@ or the call throws `pascal.<name>: numeric argument expected`.
 | `pascal.regExprGetMatchSubStr(s, re, i)` | Group `i` of the first match. `0` is the whole match. An empty string if there is no match. | `pascal.regExprGetMatchSubStr("a1", "(\\d)", 1)` is `"1"` |
 | `pascal.regExprReplaceMatchSubStr(s, re, repl)` | `s` with every match replaced. `$1` in `repl` is group 1. | `pascal.regExprReplaceMatchSubStr("abc", "(b)", "[$1]")` is `"a[b]c"` |
 | `pascal.random(n)` | A whole number from 0 up to but not including `n`. `n` of 0 or less gives 0. | `pascal.random(3)` is 0, 1 or 2 |
-| `pascal.randomRange(a, b)` | A whole number from the smaller of `a` and `b` up to but not including the larger one. | `pascal.randomRange(5, 8)` is 5, 6 or 7 |
+| `pascal.randomRange(a, b)` | A whole number from the smaller of `a` and `b` up to but not including the larger one. `randomRange(a, a)` is `a`. | `pascal.randomRange(5, 8)` is 5, 6 or 7 |
 
-`div`, `mod` and `random` cut their arguments to 32-bit integers. `pascal.round` throws `argument out of range` for a number
-that is not finite or is too large.
+`div`, `mod`, `random` and `randomRange` cut their arguments to 32-bit integers. So do the `digits` of `roundEx` and the index `i`
+of `regExprGetMatchSubStr`. `pascal.round` throws `pascal.round: argument out of range` for a number that is not finite or is
+too large. `shared.locked(x)` with an `x` that is not a function throws `shared.locked: function expected`.
 
 The two regular-expression calls use the pattern engine of the Pascal functions, not the JavaScript one. In a pattern,
 `.` matches a line break, and `\s`, `\w` and `\b` match ASCII only. A bad pattern throws an error. `Math.random()` uses the same
@@ -150,9 +153,11 @@ random generator as `pascal.random`.
 
 ## `log`
 
-`log(text)` takes one text and writes it as a debug line of the category `cg.maptype`, prefixed `script:`. The released
-program does not print debug lines, so `log` shows nothing on the screen. To see what a script builds, look at the path
-that your test server receives.
+`log(text)` takes one text. The program writes it as a debug line of the category `cg.maptype`, prefixed `script:`. The command
+line program has no log handler of its own, so Qt decides where the line goes:
+
+- On a terminal, or with `QT_FORCE_STDERR_LOGGING=1`, the line is on standard error: `cg.maptype: script: tile 2033,1375`.
+- When standard error is a pipe or a file, Qt sends the line to the systemd journal and not to standard error.
 
 ```js
 log("tile " + tile.x + "," + tile.y);
@@ -172,10 +177,11 @@ log("tile " + tile.x + "," + tile.y);
 
 These limits cannot be switched off:
 
-- A script has no file access. There is no `require`, `import`, `fetch`, `XMLHttpRequest`, `console`, `process` or
+- A script has no file access. There is no `require`, `fetch`, `XMLHttpRequest`, `console`, `process` or
   `setTimeout`. Each of them is `undefined`.
-- `http.get` with a `file:///` address returns status `0` and an empty body. The program prints one warning,
-  `script file reads are disabled`. Only `http` and `https` addresses work.
-- The names `template`, `log`, `shared`, `http` and `pascal` are read-only. An assignment to one of them has no effect.
+- `http.get` with a `file:///` address returns status `0` and an empty body. The program prints one warning on the same path as
+  `log`: `cg.maptype: script file reads are disabled (http file:///etc/hostname )`. Only `http` and `https` addresses work.
+- The names `template`, `log`, `shared`, `http` and `pascal` are read-only. An assignment to one of them has no effect. In a
+  script that starts with `'use strict';` it throws `TypeError: Type error`.
 - `http` is absent unless the source sets `"allowHttp": true`.
 - A call that runs longer than 5 seconds is stopped.

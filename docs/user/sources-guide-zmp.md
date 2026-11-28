@@ -69,7 +69,7 @@ The program reads most keys of `params.txt`. These differences matter:
 | A script that does not compile | The program ignores the script **without a message** and requests `DefURLBase` as it is. `probe` may still say `ok`. A byte-order mark at the start of `GetUrlScript.txt` also stops it from compiling. |
 | `BanIfLen`, `UseGenPrevious`, `Usedel`, `Usesave`, `Usestick`, `DelAfterShow`, `active`, `UseAntiBan` | Not read. |
 | A key that the program does not know | Ignored without a warning. A misspelt key goes unnoticed. |
-| Menu and screen keys: `pnum`, `LayerZOrder`, `DefHotKey`, `HotKey`, `separator`, `Enabled`, `CanShowOnSmMap`, `BigIconName`, `SmallIconName`, `MapCenter`, the `[ViewInfo]` section, the vector sections `[PARAMS_Vector_*]` | Read and not used. |
+| The vector keys `IsForceTextColor`, `IsForceShadowColor`, `IsForceFontSize`, `IsForceIconSize`, `IsForceIconName`, `IsForceLineColor`, `IsForceLineWidth` and `IsForceFillColor`, and menu and screen keys: `pnum`, `LayerZOrder`, `DefHotKey`, `HotKey`, `separator`, `Enabled`, `CanShowOnSmMap`, `BigIconName`, `SmallIconName`, `MapCenter`, the `[ViewInfo]` section, the vector sections `[PARAMS_Vector_*]` | Read and not used. |
 | `info.txt`, `index.html` and the icon files | Not used. |
 
 Pascal scripts are a subset of the language. A script that uses `record` or `type` declarations, classes or units does not
@@ -78,8 +78,8 @@ the program makes no request, and that is not an error.
 
 These keys work as in SAS.Planet and have no equivalent in a `.source.json` file: `AllowUseCookie`, `UsePreloadPage`
 and `PreloadPage`, `IteratorSubRectSize`, `Proj4Args`, `projection`, `sradiusa` and `sradiusb`, `MainStorageContentType`, the
-cache keys `AllowRead`, `AllowScan`, `AllowAdd`, `AllowDelete`, `AllowReplace`, `UseMemCache` and its relatives,
-`IsReadOnly`, `UseDwn`, and the folder `BanTiles/`. Pictures in `EmptyTiles/` and `BanTiles/` count as "no tile" and
+cache keys `AllowRead`, `AllowScan`, `AllowAdd`, `AllowDelete`, `AllowReplace`, `UseMemCache` and its relatives, and
+the folder `BanTiles/`. Pictures in `EmptyTiles/` and `BanTiles/` count as "no tile" and
 "blocked": a tile that equals one of them is not stored. A `.zmp` that is a zip file keeps both folders.
 
 The keys `GUID`, `name`, `ParentSubMenu`, `asLayer`, `Version`, `License`, `DefURLBase` (and `URLBase`), `ServerNames`,

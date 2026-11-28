@@ -20,9 +20,9 @@ Contents: [Set up](#set-up) · [1. Use ready sources](#1-use-ready-sources) · [
 
 ## Set up
 
-The example files are in the folder `docs/user/examples/sources` of the project. In the Debian package the folder is
-`/usr/share/doc/chart-grabber-cli/examples/sources`. In the Windows zip it is `docs\examples\sources`. Copy it and work
-inside the copy:
+The example files are not in the Debian package or the Windows zip. Get them from the repository, in the folder
+[`docs/user/examples/sources`](https://github.com/Sea-For-Friends/chart-grabber-cli/tree/HEAD/docs/user/examples/sources).
+Copy that folder to your computer and work inside the copy:
 
 ```
 $ cp -r docs/user/examples/sources ~/source-guide
@@ -424,7 +424,7 @@ warning: the newest frame 2026-11-28 10:00 UTC of "Tutorial lagging frames" is n
 
 The step back happens only while the newest frame is under an hour old. If no warning appears, stop the test server and start
 it again. The index types `wmts-default`, `wmts-domain` and `none-refetch` and the option `--time` are in the reference and in
-[cli-guide.md](https://github.com/Sea-For-Friends/chart-grabber-cli/blob/HEAD/docs/user/cli-guide.md#13-weather-the-current-picture).
+[cli-guide.md](cli-guide.md#13-weather-the-current-picture).
 
 ## 7. Build the URL with JavaScript
 
@@ -501,8 +501,8 @@ $ chart-grabber-cli probe --maps=my-sources --filter=token --at=-1.29,50.76 --pr
 
 The test server received `/token` once and then `/token-tiles/abc123/12/2033/1375.png`.
 
-**What goes wrong.** Each case has a folder in `broken`. A script cannot read or write files. It cannot reach the network
-unless the source says `"allowHttp": true`. A call that runs for more than 5 seconds is stopped.
+**What goes wrong.** Each case has a folder in `broken`. The limits are in the
+[JavaScript reference](sources-javascript-reference.md#limits-and-errors).
 
 ```
 $ chart-grabber-cli probe --maps=broken/js-http-off --at=-1.29,50.76 --probe-zoom=12
@@ -517,13 +517,13 @@ $ chart-grabber-cli probe --maps=broken/script-error --filter=JS --at=-1.29,50.7
 {7E1D0A00-3C5B-4F21-9A60-000000000021}        JS throws                            error: Cannot call method 'toString' of undefined at line 1
 ```
 
-All of them end with exit code 4. The rules:
+The `error:` rows end `probe` with exit code 4. A `skipped:` row does not change the exit code. In `download`, a tile
+whose script throws counts as `missing`, and the exit code stays 0. Add `--strict` to make it 4. `download` refuses to start
+with a source that is turned off, with exit code 3.
 
-- A script that throws stops one tile, not the run. `probe` names the error and the line. In `download` such a tile counts as
-  `missing`, and the exit code stays 0. Add `--strict` to make it 4.
-- A file with a syntax error, without `getUrl`, or with an error in its top-level code turns the whole source off. `sources`
-  shows the reason in the last column instead of `ok`. `download` refuses to start with it, with exit code 3.
-- `log()` prints nothing in the released program. Look at the path that the test server receives.
+To see what a script does, use `log()`. On a terminal, the program prints each call on standard error as
+`cg.maptype: script: <text>`. When standard error is a pipe, Qt sends the lines to the systemd journal. Set
+`QT_FORCE_STDERR_LOGGING=1` to keep them on standard error. You can also look at the path that the test server receives.
 
 **Where JavaScript differs from what you expect.**
 
@@ -601,13 +601,14 @@ EMODnet Bathymetry (European seas)  export  100%
 written: …/charts/emodnet.mbtiles  4 tiles  288.0 KB
 ```
 
-**Add a script.** EMODnet covers the longitudes -36° to 43° and the latitudes 15° and up. A tile outside that area is a blank
-picture. A script can skip such tiles. The program then makes no request and stores no blank tile.
+**Add a script.** The capabilities document of the service (`https://tiles.emodnet-bathymetry.eu/wmts/1.0.0/WMTSCapabilities.xml`)
+gives the layer `mean_atlas_land_latest` the bounds -70.5° to 43° longitude and 11° to 90° latitude. A tile outside that area is a
+blank picture. A script can skip such tiles. The program then makes no request and stores no blank tile.
 `sea-sources-js/emodnet-europe.js`:
 
 ```js
 function getUrl(tile, ctx) {
-  if (tile.lonRight < -36 || tile.lonLeft > 43 || tile.latTop < 15) {
+  if (tile.lonRight < -70.5 || tile.lonLeft > 43 || tile.latTop < 11) {
     return "";
   }
   return template(ctx.urlBase);

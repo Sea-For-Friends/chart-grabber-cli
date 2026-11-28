@@ -121,14 +121,8 @@ case-sensitive. A brace that does not belong to a known tag stays in the URL as 
 
 ## Warning keys
 
-`termsOfUseWarning` marks a source whose provider may not allow offline use. The program prints the address whenever
-`sources` lists the source, and at the start of `download`, `run` and `resume`. The message is
-`warning: "<name>": the provider's terms of use may not allow downloading tiles for offline use. Read <address> before downloading; you are responsible for complying.`
-
-`navigationWarning` marks a source that shows depths or other chart data that is not an official nautical chart. `download`,
-`run` and `resume` print `warning: "<name>": not for navigation. This source is not an official nautical chart; do not use it to navigate.`
-before the first tile. This happens once for each such source, and `-q` does not hide it. `sources` and `export` do not print it.
-The navigation notice follows the terms notice when a source has both. Neither notice stops the download.
+`termsOfUseWarning` and `navigationWarning` make the program print a warning on standard error. The messages and an example are in
+[sources-guide.md](sources-guide.md#5-warn-about-terms-of-use-and-navigation). Neither warning stops a download.
 
 ## Snapshot keys
 
@@ -159,18 +153,12 @@ The values of `type`:
 
 ## Troubleshooting
 
-**`warning: There is an error Empty GUID in map nogui.zmp`** (the source is missing from `sources`)
-The GUID is missing, empty, malformed or all zeros. Make one with `uuidgen`.
+The messages for an unknown key, a wrong encoding, a duplicate GUID and a source that is not listed are in
+[sources-guide.md](sources-guide.md#4-test-and-fix-a-source), with their output. The `.zmp` messages are in
+[sources-guide-zmp.md](sources-guide-zmp.md#troubleshooting).
 
-**`warning: There is an error "extension": unknown key in map bad.source.json`**
-A JSON key is not one of the keys in the tables, or is misspelt. The message names the key. A missing required key gives
-`"ext": missing required key`. A wrong type gives `must be a string` or a similar text.
-
-**`warning: There is an error invalid UTF8 string in map latin1.source.json`**
-The file is not UTF-8. Save it again as UTF-8. If it is the only source, the program stops with exit code 3.
-
-**`warning: Files dup2.source.json and …/dup.source.json have the same GUID`**
-Two files in one folder carry one GUID. Only one stays. Change one GUID.
+**`warning: There is an error "guid": must be a GUID in braces {8-4-4-4-12} in map g.source.json`**
+The `guid` value is not a GUID. Make one with `uuidgen`. In a `.zmp` the same error reads `Empty GUID`.
 
 **`bad content type: Unexpected content type image/png image/png`** (in `probe`, exit 4. In a download the tile is `missing`.)
 The server answered with a type that `contentType` does not list. The message gives the type received. Fix `contentType` and
@@ -192,10 +180,6 @@ See [Limits and errors](sources-javascript-reference.md#limits-and-errors) and [
 
 **`skipped: the download subsystem of this map is disabled: …`**
 The script has a syntax error, no `getUrl`, or an error in its top-level code. The text after the colon names the cause.
-
-**The source is not listed and there is no warning.**
-It lies deeper than six folders below `--maps`, or inside a folder whose name starts with a dot. Check also that `--maps`
-points at the right folder.
 
 **Tiles do not change after a fix.**
 `download` does not download tiles that are already in the cache. Give it a new `--cache`, or remove the source's directory from
