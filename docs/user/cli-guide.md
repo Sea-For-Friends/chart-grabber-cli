@@ -54,7 +54,7 @@ name in a shell variable:
 $ MAPS=~/map-sources
 ```
 
-To write a source of your own, see `sources-guide.md` next to this guide. The step-by-step `sources-tutorial.md` comes with it.
+To use ready sources or write one of your own, see `sources-guide.md` next to this guide.
 
 Without `--maps` the program refuses to start (exit code 3):
 
@@ -682,7 +682,7 @@ program runs for every tile.
   `IsUseDownloaderInScript=1` first.
 - Do not use map packs from download sites that re-upload the catalogue. Use the repository above.
 
-The sources guide, section "What a script may not do", has the details.
+`sources-javascript-reference.md` (section "What a script may not do") has the details. For a `.zmp` folder, see `sources-guide-zmp.md` (section "Security").
 
 **Several folders.** Give `--maps` once for each folder. The program reads them in the order given. If a source with
 the same GUID is in more than one folder, the later folder wins and the program prints one warning for that GUID. Put
@@ -827,10 +827,10 @@ written: …/charts/NASA-GIBS-VIIRS-TrueColor.mbtiles  5 tiles  72.0 KB  snapsho
   hours). A time written out, such as `2026-10-21T12:00:00Z`, must be one of the frames. Without `--time` you get the
   latest frame. A different time is a different snapshot, and a complete download removes the older ones. The value
   applies to every source of the job, so a job that also names a source without selectable times is refused. `Demo waves`
-  below is a test source with the index type `wmts-default` (`sources-guide.md`).
+  below is a test source with the index type `wmts-default` (`sources-reference.md`, section "Snapshot keys").
   A source whose definition says `SnapshotPick=nearest-now` takes, without `--time`, the frame nearest to the time of
   the run instead of the layer's default; a source of type `none-refetch` (a layer without times) fetches all tiles
-  afresh on every download (`sources-guide.md`).
+  afresh on every download (`sources-reference.md`, section "Snapshot keys").
 
 ```
 $ chart-grabber-cli download --maps="$MAPS" --source="Demo waves" --bbox=-1.34,50.74,-1.24,50.78 --zooms=5-6 --time=+24h
@@ -1050,8 +1050,8 @@ The network or the server is gone. The state is saved; run the same command agai
 **`error: the server refused 60 tiles in a row: HTTP 403`** (exit 4)
 The server answered and turned the program away: HTTP 401 means it wants a key or a login, 403 that it forbids the
 request, 451 that it is blocked for legal reasons. This is not a network problem, and running the command again does
-not help until the source changes. A source can send its own `User-Agent` and `Referer` (see "HTTP 403 without a
-Referer or User-Agent" in `sources-tutorial.md`); `UserAgentString=` under `[Internet]` in `chart-grabber.conf` sets the
+not help until the source changes. A source can send its own `User-Agent` and `Referer` (see "Headers" in
+`sources-guide.md`, section 3); `UserAgentString=` under `[Internet]` in `chart-grabber.conf` sets the
 `User-Agent` for every source. With `-v` each refused tile shows `Server refused: HTTP 403`. The state is saved.
 
 **`error: the server refused all 48 requested tiles: HTTP 403`** (exit 4)

@@ -9,6 +9,7 @@ progress line or `--version` always gets an entry here.
 ## [Unreleased]
 
 ### Changed
+- The source guides are rewritten. `sources-guide.md` is one path from using ready sources to writing a JSON source with JavaScript, with a worked example on a real map. The new `sources-reference.md`, `sources-javascript-reference.md` and `sources-guide-zmp.md` hold the reference and the notes on SAS.Planet `.zmp` folders. The tutorial is now part of the guide.
 - The progress line of `download` shows the zoom as `--zooms` does (0-based): `--zooms=19-20` prints `z19` and `z20`, not `z20` and `z21`.
 
 ## [2026.11.3] — 2026-11-13
