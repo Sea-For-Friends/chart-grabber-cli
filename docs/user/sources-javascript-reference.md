@@ -182,6 +182,6 @@ These limits cannot be switched off:
 - `http.get` with a `file:///` address returns status `0` and an empty body. The program prints one warning on the same path as
   `log`: `cg.maptype: script file reads are disabled (http file:///etc/hostname )`. Only `http` and `https` addresses work.
 - The names `template`, `log`, `shared`, `http` and `pascal` are read-only. An assignment to one of them has no effect. In a
-  script that starts with `'use strict';` it throws `TypeError: Type error`.
+  script that starts with `'use strict';` it throws a `TypeError`, and `probe` shows `error: Type error at line N`.
 - `http` is absent unless the source sets `"allowHttp": true`.
 - A call that runs longer than 5 seconds is stopped.

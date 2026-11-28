@@ -31,7 +31,7 @@ ignores the other codes.
 | Key | Type | Required | Default | Meaning |
 |---|---|---|---|---|
 | `format` | integer | yes | | Must be `1`. |
-| `guid` | string | yes | | Identifies the source. Braces and 8-4-4-4-12 hex digits, any case. An empty, malformed or all-zero GUID skips the source with `Empty GUID`. |
+| `guid` | string | yes | | Identifies the source. Braces and 8-4-4-4-12 hex digits, any case. An all-zero GUID skips the source with `Empty GUID`. An empty or malformed GUID stops the file with `"guid": must be a GUID in braces {8-4-4-4-12}`. |
 | `name` | text | yes | | The name `sources` shows and `--source` accepts. |
 | `group` | text | no | empty | The group. It is field 9 of `sources --format=tsv`. `\` separates levels. |
 | `layer` | true/false | no | `false` | `true` makes the source a transparent layer for `--overlay`. `sources` shows `layer` in the `kind` column. |
