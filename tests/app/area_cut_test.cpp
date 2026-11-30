@@ -21,12 +21,12 @@ namespace {
 
 using Ring = std::vector<LonLat>;
 
-cg::geo::ProjectionPtr projection() {
+cg::geo::ProjectionPtr projection(quint8 zoom = 10) {
     static const auto set =
         cg::geo::ProjectionSetFactory{cg::geo::HashSeed{},
                                       std::make_shared<const cg::geo::DatumFactory>(cg::geo::HashSeed{})}
             .byCode(3857, cg::geo::kTileSplitQuadrate256x256);
-    return set->zoom(10);
+    return set->zoom(zoom);
 }
 
 std::pair<double, double> latRange(const Ring& ring) {
@@ -156,7 +156,7 @@ bool insideRing(const Ring& ring, const cg::geo::IProjection& projection, double
 // longitudes beyond 180; the rings of the cut must cover exactly the points the ring covers, on both sides of
 // the seam.
 void expectCutCoversTheSamePoints(const Ring& ring) {
-    const auto proj = projection();
+    const auto proj = projection(13);
     const double world = proj->pixelsFloat();
     const auto worlds = cutIntoWorlds(ring, *proj);
     const auto [lowLon, highLon] = std::ranges::minmax(ring, {}, &LonLat::lon);
@@ -185,6 +185,24 @@ void expectCutCoversTheSamePoints(const Ring& ring) {
     }
     EXPECT_GT(insideOriginal, 1000);
     EXPECT_EQ(differing, 0);
+    // An edge along the seam is a border of the area only: just inside it (west of 180 for the west rings,
+    // east of 180 for the east rings) the original ring covers the middle of the edge. A bridge joining two
+    // arms is not.
+    for (const auto& w : worlds) {
+        for (const Ring& r : w.rings) {
+            for (std::size_t i = 0; i < r.size(); ++i) {
+                const LonLat a = r[i];
+                const LonLat b = r[(i + 1) % r.size()];
+                const double edge = w.world == 0 ? 180.0 : -180.0;
+                if (a.lon != edge || b.lon != edge) {
+                    continue;
+                }
+                const LonLat inside{w.world == 0 ? 180.0 - 1e-7 : 180.0 + 1e-7, (a.lat + b.lat) / 2};
+                EXPECT_TRUE(insideRing(ring, *proj, world, inside))
+                    << "a false edge along the seam at lat " << inside.lat;
+            }
+        }
+    }
 }
 
 } // namespace
