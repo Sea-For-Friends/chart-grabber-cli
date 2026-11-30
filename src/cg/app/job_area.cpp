@@ -326,12 +326,12 @@ std::expected<Polygon, CliError> routeArea(const Job& job, const geo::GeometryLo
         }
     }
     if (read->skippedPoints > 0 || read->droppedParts > 0) {
-        warn(
-            QStringLiteral("%1: %2 point(s) with an invalid position skipped, %3 part(s) with a single point "
-                           "dropped")
-                .arg(job.routeFile)
-                .arg(read->skippedPoints)
-                .arg(read->droppedParts));
+        warn(QStringLiteral("%1: %2 point(s) with an invalid position (longitude beyond 180°, latitude "
+                            "beyond 90° or not a number) skipped, %3 part(s) with a single point "
+                            "dropped")
+                 .arg(job.routeFile)
+                 .arg(read->skippedPoints)
+                 .arg(read->droppedParts));
     }
     if (!route) {
         return refuse(QStringLiteral("no route or track in %1").arg(job.routeFile));

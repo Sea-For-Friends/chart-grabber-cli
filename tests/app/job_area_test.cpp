@@ -443,9 +443,11 @@ TEST(JobArea, SkippedPointsGiveExactlyOneWarningWithBothCounts) {
                       "<trk><name>t</name><trkseg><trkpt lat=\"1\" lon=\"1\"/></trkseg></trk>"));
     const auto area = rig.build(routeJob(file));
     ASSERT_TRUE(area.has_value());
-    EXPECT_EQ(rig.warnings, (QStringList{QStringLiteral("%1: 2 point(s) with an invalid position skipped, 1 "
-                                                        "part(s) with a single point dropped")
-                                             .arg(file)}));
+    EXPECT_EQ(rig.warnings,
+              (QStringList{QStringLiteral("%1: 2 point(s) with an invalid position (longitude beyond 180°, "
+                                          "latitude beyond 90° or not a number) skipped, 1 "
+                                          "part(s) with a single point dropped")
+                               .arg(file)}));
 }
 
 TEST(JobArea, ADroppedSinglePointPartAloneGivesTheWarningWithZeroSkipped) {
@@ -456,9 +458,11 @@ TEST(JobArea, ADroppedSinglePointPartAloneGivesTheWarningWithZeroSkipped) {
                   gpx(route("r", {{10, 45}, {10.2, 45}}) +
                       "<trk><name>t</name><trkseg><trkpt lat=\"1\" lon=\"1\"/></trkseg></trk>"));
     ASSERT_TRUE(rig.build(routeJob(file)).has_value());
-    EXPECT_EQ(rig.warnings, (QStringList{QStringLiteral("%1: 0 point(s) with an invalid position skipped, 1 "
-                                                        "part(s) with a single point dropped")
-                                             .arg(file)}));
+    EXPECT_EQ(rig.warnings,
+              (QStringList{QStringLiteral("%1: 0 point(s) with an invalid position (longitude beyond 180°, "
+                                          "latitude beyond 90° or not a number) skipped, 1 "
+                                          "part(s) with a single point dropped")
+                               .arg(file)}));
 }
 
 TEST(JobArea, ACleanRouteGivesNoWarning) {
@@ -873,4 +877,15 @@ TEST(JobAreaAcross180, HlgRingWithAHoleOverTheSeamIsTheSameTilesAsTheShapeMovedB
             EXPECT_EQ(shifted, tilesOf(plain, *away, zoom)) << static_cast<int>(zoom);
         }
     }
+}
+
+TEST(JobAreaAcross180, AGpxPointBeyond180IsDroppedWithAWarningThatNamesTheLongitude) {
+    Rig rig;
+    QTemporaryDir dir;
+    const QString file = oneRouteFile(dir, {{179, -18}, {179.5, -18}, {181, -18}});
+    const auto area = rig.build(routeJob(file));
+    ASSERT_TRUE(area.has_value());
+    ASSERT_EQ(rig.warnings.size(), 1);
+    EXPECT_TRUE(rig.warnings[0].contains(QStringLiteral("longitude beyond 180°")));
+    EXPECT_TRUE(rig.warnings[0].contains(QStringLiteral("1 point(s)")));
 }
