@@ -132,3 +132,70 @@ TEST(AreaCut, ACombWithThreeTeethIsThreeRingsOnTheFarSide) {
     EXPECT_NEAR(lows[1], 10, 1e-3);
     EXPECT_NEAR(lows[2], 20, 1e-3);
 }
+
+namespace {
+
+// Even-odd test in projected pixel space, where the edges of an area are straight.
+bool insideRing(const Ring& ring, const cg::geo::IProjection& projection, double world, LonLat p) {
+    const auto pixel = [&](LonLat q) {
+        return std::pair{(q.lon + 180.0) / 360.0 * world, projection.lonLat2PixelPosFloat({0, q.lat}).y()};
+    };
+    const auto [x, y] = pixel(p);
+    bool in = false;
+    for (std::size_t i = 0, j = ring.size() - 1; i < ring.size(); j = i++) {
+        const auto [xi, yi] = pixel(ring[i]);
+        const auto [xj, yj] = pixel(ring[j]);
+        if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) {
+            in = !in;
+        }
+    }
+    return in;
+}
+
+// A corridor ring that crosses itself and the seam more than once (a route over 180 with a hook), in
+// longitudes beyond 180; the rings of the cut must cover exactly the points the ring covers, on both sides of
+// the seam.
+void expectCutCoversTheSamePoints(const Ring& ring) {
+    const auto proj = projection();
+    const double world = proj->pixelsFloat();
+    const auto worlds = cutIntoWorlds(ring, *proj);
+    const auto [lowLon, highLon] = std::ranges::minmax(ring, {}, &LonLat::lon);
+    const auto [lowLat, highLat] = std::ranges::minmax(ring, {}, &LonLat::lat);
+    int differing = 0;
+    int insideOriginal = 0;
+    constexpr int kSteps = 400;
+    for (int i = 0; i <= kSteps; ++i) {
+        for (int j = 0; j <= kSteps; ++j) {
+            const LonLat p{lowLon.lon + (highLon.lon - lowLon.lon) * (i + 0.37) / (kSteps + 1),
+                           lowLat.lat + (highLat.lat - lowLat.lat) * (j + 0.61) / (kSteps + 1)};
+            const bool original = insideRing(ring, *proj, world, p);
+            insideOriginal += original ? 1 : 0;
+            const int home = p.lon > 180.0 ? 1 : 0;
+            const LonLat local{p.lon - 360.0 * home, p.lat};
+            int rings = 0;
+            for (const auto& w : worlds) {
+                if (w.world == home) {
+                    for (const Ring& r : w.rings) {
+                        rings += insideRing(r, *proj, world, local) ? 1 : 0;
+                    }
+                }
+            }
+            differing += (rings % 2 == 1) != original ? 1 : 0;
+        }
+    }
+    EXPECT_GT(insideOriginal, 1000);
+    EXPECT_EQ(differing, 0);
+}
+
+} // namespace
+
+TEST(AreaCut, ASelfCrossingCorridorRingIsCutIntoRingsThatCoverTheSamePoints) {
+    expectCutCoversTheSamePoints({{179.972321999, -17.700776523},
+                                  {179.990344368, -18.235975316},
+                                  {179.695142944, -17.933687898},
+                                  {180.194186048, -18.160933790},
+                                  {180.201072140, -18.147271320},
+                                  {179.626435056, -17.885556836},
+                                  {180.007647632, -18.275936386},
+                                  {179.988251621, -17.700290305}});
+}

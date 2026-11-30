@@ -73,35 +73,36 @@ bool partsLieAcrossTheSeam(std::vector<geo::LonLatRect> boxes) {
     return biggest > seamGap;
 }
 
-// A multi-polygon whose parts lie across the seam is the marked area (one rule per part, kept in the
-// session).
-Polygon markIfAcross(Polygon polygon) {
+// The area is the marked one (one rule per part, kept in the session) when a ring was cut at 180, or when its
+// parts, seen by `boxes`, lie across the seam. A multi-polygon only.
+Polygon markIfAcross(Polygon polygon, bool cut, const std::vector<geo::LonLatRect>& boxes) {
     const auto multi = std::dynamic_pointer_cast<const geo::IGeometryLonLatMultiPolygon>(polygon);
-    if (!multi) {
-        return polygon;
-    }
-    std::vector<geo::LonLatRect> boxes;
-    boxes.reserve(multi->count());
-    for (std::size_t i = 0; i < multi->count(); ++i) {
-        boxes.push_back(multi->item(i)->bounds());
-    }
-    if (!partsLieAcrossTheSeam(boxes)) {
+    if (!multi || !(cut || partsLieAcrossTheSeam(boxes))) {
         return polygon;
     }
     return std::make_shared<const geo::GeometryLonLatCrossingPolygon>(multi);
 }
 
-// The pieces become one polygon; a multi-polygon whose parts lie across the seam is the marked area.
-Polygon assemble(const geo::GeometryLonLatFactory& factory, const std::vector<Piece>& pieces) {
+// A ring in more than one world was cut at the seam.
+bool wasCut(const std::vector<Piece>& pieces) {
+    return std::ranges::any_of(pieces,
+                               [&](const Piece& piece) { return piece.world != pieces.front().world; });
+}
+
+// The pieces become one polygon; `cut`: a ring was cut at 180.
+Polygon assemble(const geo::GeometryLonLatFactory& factory, const std::vector<Piece>& pieces, bool cut) {
     auto builder = factory.makePolygonBuilder();
+    std::vector<geo::LonLatRect> boxes;
     for (const Piece& piece : pieces) {
         builder.addOuter(std::make_shared<const Points>(piece.outer));
         for (const Points& hole : piece.holes) {
             builder.addHole(std::make_shared<const Points>(hole));
         }
+        const auto [low, high] = std::ranges::minmax(piece.outer, {}, &geo::LonLat::lon);
+        boxes.push_back(geo::LonLatRect{low.lon, 0, high.lon, 0});
     }
     auto polygon = std::dynamic_pointer_cast<const geo::IGeometryLonLatPolygon>(builder.makeStaticAndClear());
-    return markIfAcross(std::move(polygon));
+    return markIfAcross(std::move(polygon), cut, boxes);
 }
 
 bool containsPoint(const Points& ring, geo::LonLat p) { // even-odd, in lon/lat
@@ -327,6 +328,7 @@ std::expected<Polygon, CliError> polygonFileArea(const Job& job, const geo::Geom
     // A longitude beyond +-180 is the same place round the world: the ring is cut at the meridian, the holes
     // follow it. Holes are moved by whole turns into the frame of their outer ring.
     std::vector<Piece> pieces;
+    bool wasCutAny = false;
     for (const auto& single : singles) {
         const auto outerPoints = single->outerBorder()->points();
         const Points outer(outerPoints.begin(), outerPoints.end());
@@ -359,12 +361,13 @@ std::expected<Polygon, CliError> polygonFileArea(const Job& job, const geo::Geom
             holes.push_back(std::move(moved));
         }
         std::vector<Piece> cut = cutPolygon(outer, holes, projection);
+        wasCutAny = wasCutAny || wasCut(cut);
         pieces.insert(pieces.end(), std::make_move_iterator(cut.begin()), std::make_move_iterator(cut.end()));
     }
     if (pieces.empty()) {
         return refuse(QStringLiteral("no polygon in %1").arg(job.polygonFile));
     }
-    return assemble(factory, pieces);
+    return assemble(factory, pieces, wasCutAny);
 }
 
 // The corridor of one part of a route in its own frame: the longitudes are made continuous, turned so that
@@ -372,7 +375,7 @@ std::expected<Polygon, CliError> polygonFileArea(const Job& job, const geo::Geom
 std::expected<std::vector<Piece>, CliError> corridorPieces(const Points& part, double widthNm,
                                                            const geo::IProjection& projection,
                                                            const geo::GeometryLonLatFactory& factory,
-                                                           const QString& file) {
+                                                           const QString& file, bool& cutAtSeam) {
     const std::vector<double> lons = unwrapLongitudes(part);
     const auto [low, high] = std::ranges::minmax(lons);
     const double middle = (low + high) / 2;
@@ -407,6 +410,7 @@ std::expected<std::vector<Piece>, CliError> corridorPieces(const Points& part, d
             p.lon += middle;
         }
         std::vector<Piece> cut = cutPolygon(ring, {}, projection);
+        cutAtSeam = cutAtSeam || wasCut(cut);
         pieces.insert(pieces.end(), std::make_move_iterator(cut.begin()), std::make_move_iterator(cut.end()));
     }
     return pieces;
@@ -491,11 +495,19 @@ std::expected<Polygon, CliError> routeArea(const Job& job, const geo::GeometryLo
         return single && outerReaches(*single);
     };
     if (!longStep && !reachesEdge()) {
-        return markIfAcross(std::move(polygon)); // parts on both sides of the seam are one area across it
+        // parts on both sides of the seam are one area across it; seen by the extent of the route points, not
+        // of the corridors, so a route that only comes near 180 from both sides is not one
+        std::vector<geo::LonLatRect> boxes;
+        for (const Points& part : route->parts) {
+            const auto [low, high] = std::ranges::minmax(part, {}, &geo::LonLat::lon);
+            boxes.push_back(geo::LonLatRect{low.lon, 0, high.lon, 0});
+        }
+        return markIfAcross(std::move(polygon), false, boxes);
     }
     std::vector<Piece> pieces;
+    bool cutAtSeam = false;
     for (const Points& part : route->parts) {
-        auto made = corridorPieces(part, job.corridorNm, projection, factory, job.routeFile);
+        auto made = corridorPieces(part, job.corridorNm, projection, factory, job.routeFile, cutAtSeam);
         if (!made) {
             return std::unexpected(made.error());
         }
@@ -505,7 +517,7 @@ std::expected<Polygon, CliError> routeArea(const Job& job, const geo::GeometryLo
     if (pieces.empty()) {
         return refuse(QStringLiteral("no polygon from the route in %1").arg(job.routeFile));
     }
-    return assemble(factory, pieces);
+    return assemble(factory, pieces, cutAtSeam);
 }
 
 } // namespace

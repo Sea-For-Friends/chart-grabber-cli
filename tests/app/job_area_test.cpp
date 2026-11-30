@@ -1173,3 +1173,84 @@ TEST(JobAreaAcross180, HlgVerticesUpTo360AreWrappedAndEdgesWithMiddleVerticesPas
     EXPECT_NEAR((*wide)->bounds().right, 170, 1e-9);
     EXPECT_FALSE(cg::geo::isCrossingArea(**wide));
 }
+
+// ---- The mark of an area across 180
+// ---------------------------------------------------------------------------------
+
+namespace {
+
+QString hlgText(const std::vector<Pts>& rings) {
+    QString text = QStringLiteral("[HIGHLIGHTING]\n");
+    int index = 0;
+    for (std::size_t r = 0; r < rings.size(); ++r) {
+        if (r > 0) {
+            text += QStringLiteral("PointLon_%1=NAN\nPointLat_%1=NAN\n").arg(index++);
+        }
+        for (const LonLat& p : rings[r]) {
+            text += QStringLiteral("PointLon_%1=%2\nPointLat_%1=%3\n").arg(index++).arg(p.lon).arg(p.lat);
+        }
+    }
+    return text;
+}
+
+QByteArray twoSegments(const std::vector<LonLat>& first, const std::vector<LonLat>& second) {
+    const auto segment = [](const std::vector<LonLat>& points) {
+        QByteArray out = "<trkseg>";
+        for (const LonLat& p : points) {
+            out += "<trkpt lat=\"" + QByteArray::number(p.lat, 'f', 6) + "\" lon=\"" +
+                   QByteArray::number(p.lon, 'f', 6) + "\"/>";
+        }
+        return out + "</trkseg>";
+    };
+    return gpx("<trk><name>T</name>" + segment(first) + segment(second) + "</trk>");
+}
+
+} // namespace
+
+// The parts together reach every longitude, so the arc rule cannot say; a ring that was cut at 180 does.
+TEST(JobAreaAcross180, AnAreaWithACutRingIsMarkedAlsoWhenItsPartsReachEveryLongitude) {
+    QTemporaryDir dir;
+    {
+        Rig rig;
+        const auto area = rig.build(
+            hlgJob(writeFile(dir, QStringLiteral("all.hlg"),
+                             hlgText({{{160, 30}, {225, 30}, {225, -10}, {160, -10}},
+                                      {{-170, -40}, {0, -40}, {170, -40}, {170, -50}, {0, -50}, {-170, -50}}})
+                                 .toUtf8())));
+        ASSERT_TRUE(area.has_value()) << qPrintable(area.error().message);
+        EXPECT_TRUE(cg::geo::isCrossingArea(**area));
+        for (const quint8 zoom : {4, 6}) {
+            qint64 counted = 0;
+            (void)tilesOf(rig, *area, zoom, &counted); // count = walk, checked inside
+        }
+    }
+    {
+        Rig rig;
+        const auto area = rig.build(
+            routeJob(writeFile(dir, QStringLiteral("t.gpx"),
+                               twoSegments({{179, -18}, {-179, -17}}, {{-179.5, 20}, {0, 20}, {179.5, 20}})),
+                     {}, 4.0));
+        ASSERT_TRUE(area.has_value()) << qPrintable(area.error().message);
+        EXPECT_TRUE(cg::geo::isCrossingArea(**area));
+    }
+}
+
+// Routes that only come near 180 from two sides, or lie on opposite sides of the world, are not one area
+// across it.
+TEST(JobAreaAcross180, SegmentsThatSpanNoMoreThan180DegreesAreNotMarked) {
+    QTemporaryDir dir;
+    struct Case {
+        std::vector<LonLat> first, second;
+        double nm;
+    };
+    const Case cases[] = {{{{-90, 10}, {-90, 11}}, {{90, 10}, {90, 11}}, 1.0},
+                          {{{-90, 10}, {-90, 11}}, {{90, 10}, {90, 11}}, 7.7},
+                          {{{-90, 60}, {-90, 61}}, {{90, 10}, {90, 11}}, 20.0}};
+    for (const Case& c : cases) {
+        Rig rig;
+        const auto area = rig.build(
+            routeJob(writeFile(dir, QStringLiteral("o.gpx"), twoSegments(c.first, c.second)), {}, c.nm));
+        ASSERT_TRUE(area.has_value()) << qPrintable(area.error().message);
+        EXPECT_FALSE(cg::geo::isCrossingArea(**area)) << c.nm;
+    }
+}
