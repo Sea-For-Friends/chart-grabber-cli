@@ -140,13 +140,14 @@ private:
 // New code (no legacy unit): the walk of an area cut at the 180 degree meridian
 // (GeometryLonLatCrossingPolygon), one rule per part for the count and for the walk. A tile belongs to a part
 // when the part meets the tile's pixel box shrunk by a hair, so a part that only touches the border of a tile
-// does not take it; a part that meets no tile (thinner than the hair) takes the tile of the centre of its
-// bounds. The tiles of all parts are walked column-major ascending, each once (the parts share the z0 tile),
-// only through the columns and rows of a part. tilesTotal() is the number of tiles this walk yields, so the
-// count and the walk agree at every zoom. Budget and start point behave as in TileIteratorByPolygon.
+// does not take it. A part the projection left nothing of takes the tiles of its bounds; so does a part under
+// two pixels thin whose outline touches no tile at all. The tiles of all parts are walked column-major
+// ascending, each once (the parts share the z0 tile), only through the columns and rows of a part.
+// tilesTotal() is the number of tiles this walk yields, so the count and the walk agree at every zoom. Budget
+// and start point behave as in TileIteratorByPolygon.
+
 // One part of such an area in a projection. The polygon is null when the projection left nothing of it (a
-// part smaller than a pixel at a low zoom); its bounds then give the tile. A part under two pixels thin is
-// taken by its bounds in the same way.
+// part smaller than a pixel at a low zoom); its bounds then give the tiles.
 struct TilePart {
     std::shared_ptr<const IGeometryProjectedSinglePolygon> polygon;
     DoubleRect bounds;

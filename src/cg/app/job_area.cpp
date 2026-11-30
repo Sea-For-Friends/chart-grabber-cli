@@ -341,10 +341,12 @@ std::expected<Polygon, CliError> polygonFileArea(const Job& job, const geo::Geom
             pieces.push_back(std::move(piece));
             continue;
         }
-        warn(QStringLiteral(
-                 "%1: a ring has longitudes beyond 180°; it is wrapped round the world and read as an "
-                 "area across the 180° meridian")
-                 .arg(job.polygonFile));
+        const bool onlyAHole = std::ranges::none_of(
+            single->outerBorder()->points(), [](const geo::LonLat& p) { return std::abs(p.lon) > 180.0; });
+        warn(QStringLiteral("%1: %2 has longitudes beyond 180°; it is wrapped round the world and read as an "
+                            "area across the 180° meridian")
+                 .arg(job.polygonFile,
+                      onlyAHole ? QStringLiteral("a hole of a ring") : QStringLiteral("a ring")));
         const auto middle = [](const Points& ring) {
             const auto [low, high] =
                 std::ranges::minmax(ring | std::views::transform([](const geo::LonLat& p) { return p.lon; }));

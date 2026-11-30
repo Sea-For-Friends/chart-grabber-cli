@@ -13,7 +13,7 @@ progress line or `--version` always gets an entry here.
 
 ### Changed
 - A `.hlg` ring with an edge longer than 180° of longitude (such as 179 to -179, the closing edge and holes too), and a ring that turns round the world, are refused with exit 3 and a text that names the two remedies: a vertex in the middle of the edge, or longitudes past 180 (179 and 181). Before, such a ring was read the long way round the world or cut at 180° without a word. A ring from -180 to 180 that covers the whole width is still accepted. Resuming an old session is not affected.
-- A box with west equal to east, and a box with south not below north, now have their own error texts. A saved session of an area across 180° keeps both sides when it is resumed. The warning that a resumed route session covers the first part only is gone, because a route with several parts always kept all of them.
+- A box with west equal to east, and a box with south not below north, now have their own error texts. A saved session of an area across 180° keeps both sides when it is resumed. The warning that a resumed route session covers the first part only is gone, because a route with several parts kept all of them.
 - The source guides are rewritten. `sources-guide.md` is one path from using ready sources to writing a JSON source with JavaScript, with a worked example on a real map. The new `sources-reference.md`, `sources-javascript-reference.md` and `sources-guide-zmp.md` hold the reference and the notes on SAS.Planet `.zmp` folders. The tutorial is now part of the guide.
 - The progress line of `download` shows the zoom as `--zooms` does (0-based): `--zooms=19-20` prints `z19` and `z20`, not `z20` and `z21`.
 

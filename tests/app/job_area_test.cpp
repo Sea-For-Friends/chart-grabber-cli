@@ -1254,3 +1254,14 @@ TEST(JobAreaAcross180, SegmentsThatSpanNoMoreThan180DegreesAreNotMarked) {
         EXPECT_FALSE(cg::geo::isCrossingArea(**area)) << c.nm;
     }
 }
+
+TEST(JobAreaAcross180, TheWarningForAHoleBeyond180SaysItIsTheHole) {
+    QTemporaryDir dir;
+    Rig rig;
+    const auto area = rig.build(
+        hlgJob(writeHlgWithHole(dir, {{-180, -20}, {-170, -20}, {-170, -10}, {-180, -10}},
+                                {{182, -17}, {188, -17}, {188, -13}, {182, -13}}, QStringLiteral("h.hlg"))));
+    ASSERT_TRUE(area.has_value());
+    ASSERT_EQ(rig.warnings.size(), 1);
+    EXPECT_TRUE(rig.warnings[0].contains(QStringLiteral("a hole of a ring has longitudes beyond 180°")));
+}
