@@ -53,8 +53,7 @@ Polygon assemble(const geo::GeometryLonLatFactory& factory, const std::vector<Pi
             builder.addHole(std::make_shared<const Points>(hole));
         }
     }
-    const auto polygon =
-        std::dynamic_pointer_cast<const geo::IGeometryLonLatPolygon>(builder.makeStaticAndClear());
+    auto polygon = std::dynamic_pointer_cast<const geo::IGeometryLonLatPolygon>(builder.makeStaticAndClear());
     const auto multi = std::dynamic_pointer_cast<const geo::IGeometryLonLatMultiPolygon>(polygon);
     if (across && multi) {
         return std::make_shared<const geo::GeometryLonLatCrossingPolygon>(multi);
@@ -163,8 +162,7 @@ std::expected<Polygon, CliError> rectangleArea(const Job& job, const geo::Geomet
     if (eastPart) {
         builder.addPolygon(*factory.createPolygonByRect({-180.0, box.top, box.right, box.bottom}));
     }
-    const auto polygon =
-        std::dynamic_pointer_cast<const geo::IGeometryLonLatPolygon>(builder.makeStaticAndClear());
+    auto polygon = std::dynamic_pointer_cast<const geo::IGeometryLonLatPolygon>(builder.makeStaticAndClear());
     const auto multi = std::dynamic_pointer_cast<const geo::IGeometryLonLatMultiPolygon>(polygon);
     if (multi) {
         return std::make_shared<const geo::GeometryLonLatCrossingPolygon>(multi);

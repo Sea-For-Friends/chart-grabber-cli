@@ -583,6 +583,14 @@ TEST(ProviderTilesDownload, ResumeFromAnUnreadableFileRaises) {
 namespace {
 
 // The parts lon 160..180 and lon -180..-135 (the inner edge on a tile border at z6), lat 30..-10.
+cg::region::PolygonPtr twoParts(const World& w) {
+    auto builder = w.lonLat->makePolygonBuilder();
+    builder.addPolygon(*w.rect(160, 30, 180, -10));
+    builder.addPolygon(*w.rect(-180, 30, -135, -10));
+    return std::dynamic_pointer_cast<const cg::geo::IGeometryLonLatMultiPolygon>(
+        builder.makeStaticAndClear());
+}
+
 cg::region::PolygonPtr acrossArea(const World& w) {
     auto builder = w.lonLat->makePolygonBuilder();
     builder.addPolygon(*w.rect(160, 30, 180, -10));
@@ -667,4 +675,22 @@ TEST(ProviderTilesDownload, T0524_ResumeOfACrossingSessionContinuesTheWalkOfAllI
     ASSERT_TRUE(w.subsystem->waitForRequests(rest, kFailureBound));
     cancelAndDestroy(runs);
     EXPECT_EQ(tilesOf(w.subsystem->requests()), std::vector<Tile>(all.begin() + kDone, all.end()));
+}
+
+// The same two parts without the mark, as a session of an older version holds them: the budget is the count
+// (96), the walk has 104 tiles (the column that touches -135 as well), so the download stops after 96 and the
+// last column of the west part, x = 63, is never asked for (8 tiles), while the touching column x = 8 is.
+TEST(ProviderTilesDownload, T0524_TwoPartsWithoutTheMarkStopAtTheCountAndLeaveOutTheHighColumn) {
+    World w;
+    auto& provider = w.start();
+    auto runs = provider.startProcess(twoParts(w), w.params({6}, 1));
+    ASSERT_TRUE(w.subsystem->waitForRequests(96, kFailureBound));
+    cancelAndDestroy(runs);
+    const auto got = sorted(tilesOf(w.subsystem->requests()));
+    ASSERT_EQ(got.size(), 96u);
+    const auto wanted = bothHalves(w, {6});
+    const auto missing =
+        std::ranges::count_if(wanted, [&](const Tile& t) { return !std::ranges::binary_search(got, t); });
+    EXPECT_EQ(missing, 8);
+    EXPECT_TRUE(std::ranges::any_of(got, [](const Tile& t) { return std::get<1>(t) == 8; }));
 }

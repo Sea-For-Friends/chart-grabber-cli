@@ -100,6 +100,7 @@ std::vector<std::vector<Pt>> keepSide(const Frame& frame, const std::vector<Pt>&
                     current.points.push_back(crossing(frame, a, b, line));
                 }
                 paths.push_back(std::move(current));
+                current = Path{};
                 open = false;
             }
         }
