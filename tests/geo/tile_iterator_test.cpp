@@ -318,3 +318,39 @@ TEST(TileIteratorByParts, StartPointAndBudgetContinueTheSameWalkAndTheSplitCover
     EXPECT_EQ(parts.startPoints[1], full[4]);
     EXPECT_EQ(parts.startPoints[2], full[8]);
 }
+
+// A part under two pixels thin takes the tiles of its bounds only when its outline touches none: this sliver
+// is 1.5 pixels wide, slanted over the border x = 256, and touches 4 of the 6 tiles of its bounds.
+TEST(TileIteratorByParts, AThinPartTakesOnlyTheTilesItsOutlineTouches) {
+    auto factory = makeSetFactory();
+    const ProjectionPtr projection = atZoom(factory, kProjEpsgGoogle, 4);
+    const DoubleRect bounds{255.5, 0, 257, 700};
+    const GeometryProjectedContourPtr outer = std::make_shared<const GeometryProjectedContour>(
+        bounds, makePoints({{255.5, 0}, {255.7, 0}, {257, 700}, {256.8, 700}}));
+    const SinglePtr sliver = std::make_shared<const GeometryProjectedSinglePolygon>(
+        bounds, outer, std::vector<GeometryProjectedContourPtr>{});
+    const SinglePtr other = rectPart(1000, 0, 1100, 100);
+    TileIteratorByParts iter(projection, {{sliver, sliver->bounds()}, {other, other->bounds()}});
+    // the tiles of the bounds that the outline touches (the outline test of the polygon itself, on the shrunk
+    // box)
+    std::vector<PointI> expected;
+    for (int x = 0; x < 5; ++x) {
+        for (int y = 0; y < 3; ++y) {
+            const DoubleRect box = projection->tilePos2PixelRectFloat(PointI{x, y});
+            const bool inSliver =
+                x <= 1 && sliver->isRectIntersectPolygon(DoubleRect{box.left + 1e-6, box.top + 1e-6,
+                                                                    box.right - 1e-6, box.bottom - 1e-6});
+            const bool inOther = x >= 3 && x <= 4 && y == 0;
+            if (inSliver || inOther) {
+                expected.push_back(PointI{x, y});
+            }
+        }
+    }
+    ASSERT_LT(expected.size(), 8u); // not all 6 tiles of the sliver's bounds and the 2 of the other part
+    EXPECT_EQ(collectAll(iter), expected);
+    EXPECT_EQ(iter.tilesTotal(), static_cast<qint64>(expected.size()));
+
+    // a part the projection left nothing of takes the tile of its bounds
+    TileIteratorByParts dropped(projection, {{nullptr, DoubleRect{300, 300, 300.5, 300.5}}});
+    EXPECT_EQ(collectAll(dropped), (std::vector<PointI>{{1, 1}}));
+}

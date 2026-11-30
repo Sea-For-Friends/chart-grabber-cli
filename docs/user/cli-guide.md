@@ -246,7 +246,7 @@ total       59749  59749                             ~319.6 MB
 - `to download` is the expected size. `(assumed)` after it means the cache holds no tile of this source yet, so the
   program assumes 20 KB per tile; change the guess with `--assume-tile-kb=N`. Once some tiles are cached, it uses
   their real mean size.
-- `bbox` counts the tiles of the rectangle around the area. It differs from `tiles` only for a route (section 6).
+- `bbox` counts the tiles of the rectangle around the area. It differs from `tiles` only for a route (section 6). For an area across the 180° meridian it is the sum of the rectangles of the two sides, not one rectangle round the whole world.
 
 ## 4. How to continue an interrupted download
 

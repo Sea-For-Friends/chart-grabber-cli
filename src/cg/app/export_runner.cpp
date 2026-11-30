@@ -10,7 +10,6 @@
 #include "cg/app/snapshot.h"
 #include "cg/core/platform/file_ops.h"
 #include "cg/geo/geometry_lonlat.h"
-#include "cg/geo/projected_calc.h"
 #include "cg/region/export_mbtiles.h"
 #include "cg/region/export_provider_mbtiles.h"
 #include "cg/region/region_process_progress_info.h"
@@ -25,6 +24,7 @@
 #include <condition_variable>
 #include <filesystem>
 #include <mutex>
+#include <span>
 #include <stop_token>
 #include <thread>
 
@@ -87,7 +87,6 @@ core::Result<qint64> countTiles(const QString& part) {
 // the file is a point inside the area, in the part that is wider in longitude: the middle of its box, else
 // the mean of its corners, else its first corner.
 core::Result<void> writeCentreInsideArea(const QString& part, const geo::GeometryLonLatCrossingPolygon& area,
-                                         const AppContext& app, const geo::ProjectionPtr& projection,
                                          quint8 minZoom) {
     std::shared_ptr<const geo::IGeometryLonLatSinglePolygon> widest;
     for (std::size_t i = 0; i < area.count(); ++i) {
@@ -100,9 +99,28 @@ core::Result<void> writeCentreInsideArea(const QString& part, const geo::Geometr
     if (!widest) {
         return {};
     }
-    std::vector<geo::DoublePoint> scratch;
-    const auto projected =
-        app.projectedFactory()->createPolygonByLonLatPolygon(*projection, *widest, scratch);
+    const auto inRing = [](std::span<const geo::LonLat> ring, geo::LonLat p) { // even-odd, lon/lat
+        bool in = false;
+        for (std::size_t i = 0, j = ring.size() - 1; i < ring.size(); j = i++) {
+            if ((ring[i].lat > p.lat) != (ring[j].lat > p.lat) &&
+                p.lon < (ring[j].lon - ring[i].lon) * (p.lat - ring[i].lat) / (ring[j].lat - ring[i].lat) +
+                            ring[i].lon) {
+                in = !in;
+            }
+        }
+        return in;
+    };
+    const auto inside = [&](geo::LonLat p) {
+        if (!inRing(widest->outerBorder()->points(), p)) {
+            return false;
+        }
+        for (std::size_t h = 0; h < widest->holeCount(); ++h) {
+            if (inRing(widest->holeBorder(h)->points(), p)) {
+                return false;
+            }
+        }
+        return true;
+    };
     const auto points = widest->outerBorder()->points();
     geo::LonLat mean{0, 0};
     for (const geo::LonLat& p : points) {
@@ -111,7 +129,7 @@ core::Result<void> writeCentreInsideArea(const QString& part, const geo::Geometr
     }
     geo::LonLat centre = points.front();
     for (const geo::LonLat& candidate : {widest->bounds().center(), mean}) {
-        if (projected && geo::isPointInPolygon(*projected, projection->lonLat2PixelPosFloat(candidate))) {
+        if (inside(candidate)) {
             centre = candidate;
             break;
         }
@@ -123,9 +141,13 @@ core::Result<void> writeCentreInsideArea(const QString& part, const geo::Geometr
     const QByteArray sql = "UPDATE metadata SET value='" + QByteArray::number(centre.lon, 'f', 8) + "," +
                            QByteArray::number(centre.lat, 'f', 8) + "," + QByteArray::number(minZoom) +
                            "' WHERE name='center'";
-    auto done = db->exec(sql);
+    const auto done = db->exec(sql);
     if (!done) {
         return std::unexpected(done.error());
+    }
+    if (*done != 1) { // the exporter wrote one centre row; anything else is a file this code does not know
+        return core::fail(core::ErrorCode::IoError,
+                          QStringLiteral("the centre of the MBTiles file was not written"));
     }
     return {};
 }
@@ -257,9 +279,7 @@ ExportResult exportSource(const ResolvedSource& source, const Job& job,
 
     if (const auto* across = dynamic_cast<const geo::GeometryLonLatCrossingPolygon*>(area.get())) {
         const quint8 minZoom = source.zooms.front();
-        if (const auto written = writeCentreInsideArea(part, *across, app,
-                                                       source.map->projectionSet()->zoom(minZoom), minZoom);
-            !written) {
+        if (const auto written = writeCentreInsideArea(part, *across, minZoom); !written) {
             return failed(part, ExportOutcome::Failed, written.error().what());
         }
     }

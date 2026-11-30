@@ -112,36 +112,22 @@ std::vector<std::vector<Pt>> keepSide(const Frame& frame, const std::vector<Pt>&
     }
 
     // Crossing points on the line, ordered along it; the interior of the area lies between the 1st and 2nd,
-    // the 3rd and 4th, ... Each path ends at one of them and the interval joins it to the start of another
-    // path.
-    struct End {
-        std::size_t path;
-        bool isStart;
-        double y;
+    // the 3rd and 4th, ... Every path has two ends (node 2p is its start, 2p + 1 its end) and every end is
+    // joined by one such interval to another end: a start or, in a ring that crosses itself, an end (that
+    // path is then walked backwards). Each node has one path and one interval, so the nodes form closed
+    // rings.
+    const std::size_t nodes = paths.size() * 2;
+    std::vector<std::size_t> order(nodes);
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    const auto yOfNode = [&](std::size_t node) {
+        const Path& path = paths[node / 2];
+        return node % 2 == 0 ? path.points.front().y : path.points.back().y;
     };
-    std::vector<End> ends;
-    for (std::size_t i = 0; i < paths.size(); ++i) {
-        ends.push_back({i, true, paths[i].points.front().y});
-        ends.push_back({i, false, paths[i].points.back().y});
-    }
-    std::ranges::stable_sort(ends, {}, &End::y);
-    std::vector<std::size_t> startAfter(paths.size(), paths.size()); // path that follows the end of path i
-    for (std::size_t k = 0; k < ends.size(); ++k) {
-        if (ends[k].isStart) {
-            continue;
-        }
-        const std::size_t partner = k ^ 1U;
-        if (partner < ends.size() && ends[partner].isStart) {
-            startAfter[ends[k].path] = ends[partner].path;
-        } else { // a ring that crosses itself: the nearest free start along the line
-            double best = 1e300;
-            for (const End& e : ends) {
-                if (e.isStart && std::abs(e.y - ends[k].y) < best) {
-                    best = std::abs(e.y - ends[k].y);
-                    startAfter[ends[k].path] = e.path;
-                }
-            }
-        }
+    std::ranges::stable_sort(order, {}, yOfNode);
+    std::vector<std::size_t> partner(nodes);
+    for (std::size_t k = 0; k + 1 < nodes; k += 2) {
+        partner[order[k]] = order[k + 1];
+        partner[order[k + 1]] = order[k];
     }
 
     std::vector<std::vector<Pt>> result;
@@ -151,12 +137,18 @@ std::vector<std::vector<Pt>> keepSide(const Frame& frame, const std::vector<Pt>&
             continue;
         }
         std::vector<Pt> out;
-        std::size_t p = i;
-        while (p < paths.size() && !used[p]) {
+        const std::size_t startNode = i * 2;
+        std::size_t node = startNode;
+        do {
+            const std::size_t p = node / 2;
             used[p] = true;
-            out.insert(out.end(), paths[p].points.begin(), paths[p].points.end());
-            p = startAfter[p];
-        }
+            if (node % 2 == 0) {
+                out.insert(out.end(), paths[p].points.begin(), paths[p].points.end());
+            } else {
+                out.insert(out.end(), paths[p].points.rbegin(), paths[p].points.rend());
+            }
+            node = partner[node % 2 == 0 ? node + 1 : node - 1];
+        } while (node != startNode && !used[node / 2]);
         // no hairline: a ring without area is dropped
         if (out.size() >= 3 && std::abs(signedArea(out)) > 0.0) {
             result.push_back(std::move(out));

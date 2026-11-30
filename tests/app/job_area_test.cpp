@@ -48,7 +48,8 @@ struct Rig {
         cg::geo::ProjectionSetFactory{cg::geo::HashSeed{},
                                       std::make_shared<const cg::geo::DatumFactory>(cg::geo::HashSeed{})}
             .byCode(3857, cg::geo::kTileSplitQuadrate256x256);
-    const cg::geo::IProjection& projection() const { return *set->zoom(10); }
+    quint8 corridorZoom = 10;
+    const cg::geo::IProjection& projection() const { return *set->zoom(corridorZoom); }
     QStringList warnings;
     std::expected<std::shared_ptr<const cg::geo::IGeometryLonLatPolygon>, cg::app::CliError>
     build(const Job& job) {
@@ -888,4 +889,178 @@ TEST(JobAreaAcross180, AGpxPointBeyond180IsDroppedWithAWarningThatNamesTheLongit
     ASSERT_EQ(rig.warnings.size(), 1);
     EXPECT_TRUE(rig.warnings[0].contains(QStringLiteral("longitude beyond 180°")));
     EXPECT_TRUE(rig.warnings[0].contains(QStringLiteral("1 point(s)")));
+}
+
+namespace {
+
+std::vector<LonLat> movedBy90(std::vector<LonLat> points) {
+    for (LonLat& p : points) {
+        p.lon -= 90;
+        if (p.lon < -180) {
+            p.lon += 360;
+        }
+    }
+    return points;
+}
+
+// The tiles of a crossing area, moved by 90 degrees of longitude, are those of the same shape away from the
+// seam.
+void expectSameTilesAsMovedBy90(Rig& crossing, Rig& plain,
+                                const std::shared_ptr<const cg::geo::IGeometryLonLatPolygon>& across,
+                                const std::shared_ptr<const cg::geo::IGeometryLonLatPolygon>& away,
+                                const std::vector<quint8>& zooms, const std::string& what) {
+    for (const quint8 zoom : zooms) {
+        const int columns = 1 << zoom;
+        Tiles shifted;
+        for (const auto& [x, y] : tilesOf(crossing, across, zoom)) {
+            shifted.insert({((x - columns / 4) % columns + columns) % columns, y});
+        }
+        const Tiles expected = tilesOf(plain, away, zoom);
+        Tiles extra;
+        Tiles missing;
+        std::ranges::set_difference(shifted, expected, std::inserter(extra, extra.end()));
+        std::ranges::set_difference(expected, shifted, std::inserter(missing, missing.end()));
+        EXPECT_TRUE(extra.empty() && missing.empty())
+            << what << " zoom " << static_cast<int>(zoom) << ": " << extra.size() << " extra, "
+            << missing.size() << " missing, of " << expected.size();
+    }
+}
+
+void expectRouteMatchesMovedBy90(const std::vector<LonLat>& route, double widthNm, quint8 corridorZoom,
+                                 const std::vector<quint8>& zooms) {
+    QTemporaryDir dir;
+    Rig crossing;
+    Rig plain;
+    crossing.corridorZoom = plain.corridorZoom = corridorZoom;
+    const auto across = crossing.build(routeJob(oneRouteFile(dir, route), {}, widthNm));
+    const auto away = plain.build(routeJob(oneRouteFile(dir, movedBy90(route)), {}, widthNm));
+    ASSERT_TRUE(across.has_value() && away.has_value());
+    ASSERT_TRUE(cg::geo::isCrossingArea(**across));
+    expectSameTilesAsMovedBy90(crossing, plain, *across, *away, zooms,
+                               "route width " + std::to_string(widthNm));
+}
+
+QString writeHlgWithHole(const QTemporaryDir& dir, const Pts& outer, const Pts& hole, const QString& name) {
+    GeometryLonLatFactory factory;
+    auto builder = factory.makePolygonBuilder();
+    builder.addOuter(std::make_shared<const Pts>(outer));
+    builder.addHole(std::make_shared<const Pts>(hole));
+    auto root = cg::core::ConfigProviderIni::wrap(std::make_shared<cg::core::IniFile>());
+    auto writer = root->orCreateSubItem(QStringLiteral("HIGHLIGHTING"));
+    cg::geo::writePolygon(*writer, std::dynamic_pointer_cast<const cg::geo::IGeometryLonLatPolygon>(
+                                       builder.makeStaticAndClear()));
+    const QString path = dir.filePath(name);
+    EXPECT_TRUE(root->file().saveAs(path).has_value());
+    return path;
+}
+
+// A contour that is wholly west of -180 after the move gets its turn back.
+Pts movedContour(Pts ring) {
+    for (LonLat& p : ring) {
+        p.lon -= 90;
+    }
+    const double middle =
+        (std::ranges::min(ring, {}, &LonLat::lon).lon + std::ranges::max(ring, {}, &LonLat::lon).lon) / 2;
+    if (middle < -180) {
+        for (LonLat& p : ring) {
+            p.lon += 360;
+        }
+    }
+    return ring;
+}
+
+void expectHlgMatchesMovedBy90(const Pts& outer, const Pts& hole, const std::vector<quint8>& zooms,
+                               const std::string& what) {
+    QTemporaryDir dir;
+    Rig crossing;
+    Rig plain;
+    const auto across = crossing.build(hlgJob(writeHlgWithHole(dir, outer, hole, QStringLiteral("a.hlg"))));
+    const auto away = plain.build(
+        hlgJob(writeHlgWithHole(dir, movedContour(outer), movedContour(hole), QStringLiteral("b.hlg"))));
+    ASSERT_TRUE(across.has_value() && away.has_value());
+    expectSameTilesAsMovedBy90(crossing, plain, *across, *away, zooms, what);
+}
+
+} // namespace
+
+// A ring that crosses itself: the cut has more crossings than the simple pairing of a path end with a path
+// start can join.
+TEST(JobAreaAcross180, ASelfCrossingCorridorIsTheSameTilesAsTheShapeMovedBy90Degrees) {
+    expectRouteMatchesMovedBy90({{179.980542, -17.708121},
+                                 {179.998996, -18.255957},
+                                 {179.660789, -17.909624},
+                                 {-179.80956, -18.150831}},
+                                0.911186, 13, {10, 12, 13});
+}
+
+TEST(JobAreaAcross180, AHoleThatStraddlesTheSeamBelongsToThePartThatHoldsIt) {
+    const Pts outer{{190, 0}, {170, 0}, {170, 10}, {185, 10}, {185, 20}, {170, 20}, {170, 30}, {190, 30}};
+    const Pts hole{{174, 22}, {184, 22}, {184, 28}, {174, 28}};
+    expectHlgMatchesMovedBy90(outer, hole, {9}, "hole");
+    // the mirror image of the same shape, round the seam
+    const auto mirror = [](Pts ring) {
+        for (LonLat& p : ring) {
+            p.lon = 360 - p.lon;
+        }
+        return ring;
+    };
+    expectHlgMatchesMovedBy90(mirror(outer), mirror(hole), {9}, "mirrored hole");
+}
+
+TEST(JobAreaAcross180, AHoleBeyond180InAnOuterRingWithinTheRangeIsMovedIntoItsFrame) {
+    // The ring lies in -180..-170 and its hole is written as 182..188 (the same place, 360 further east).
+    const Pts outer{{-180, -20}, {-170, -20}, {-170, -10}, {-180, -10}};
+    const Pts hole{{182, -17}, {188, -17}, {188, -13}, {182, -13}};
+    expectHlgMatchesMovedBy90(outer, hole, {9}, "hole beyond");
+}
+
+TEST(JobAreaAcross180, ANewAreaThatHoldsPartsOnBothSidesOfTheSeamIsMarkedHoweverItWasBuilt) {
+    // (a) two .hlg rings, one of them past 180
+    {
+        Rig rig;
+        QTemporaryDir dir;
+        QString text = QStringLiteral("[HIGHLIGHTING]\n");
+        const std::vector<std::pair<double, double>> points{{160, 10}, {180, 10},      {180, 0},
+                                                            {160, 0},  {-1000, -1000}, {180, 10},
+                                                            {225, 10}, {225, 0},       {180, 0}};
+        int index = 0;
+        for (const auto& [lon, lat] : points) {
+            if (lon == -1000) {
+                text += QStringLiteral("PointLon_%1=NAN\nPointLat_%1=NAN\n").arg(index++);
+            } else {
+                text += QStringLiteral("PointLon_%1=%2\nPointLat_%1=%3\n").arg(index++).arg(lon).arg(lat);
+            }
+        }
+        const auto area = rig.build(hlgJob(writeFile(dir, QStringLiteral("two.hlg"), text.toUtf8())));
+        ASSERT_TRUE(area.has_value());
+        EXPECT_TRUE(cg::geo::isCrossingArea(**area));
+    }
+    // (b) two track segments, each away from 180, one on each side
+    {
+        Rig rig;
+        QTemporaryDir dir;
+        const QString file = writeFile(
+            dir, QStringLiteral("t.gpx"),
+            gpx("<trk><name>T</name>"
+                "<trkseg><trkpt lat=\"-18\" lon=\"178\"/><trkpt lat=\"-18\" lon=\"179.7\"/></trkseg>"
+                "<trkseg><trkpt lat=\"-18\" lon=\"-179.7\"/><trkpt lat=\"-18\" "
+                "lon=\"-178\"/></trkseg></trk>"));
+        const auto area = rig.build(routeJob(file, {}, 1.0));
+        ASSERT_TRUE(area.has_value());
+        EXPECT_TRUE(cg::geo::isCrossingArea(**area));
+    }
+    // a .hlg wholly inside +-180 stays what it was
+    {
+        Rig rig;
+        QTemporaryDir dir;
+        const QString file = writeFile(
+            dir, QStringLiteral("in.hlg"),
+            "[HIGHLIGHTING]\nPointLon_0=160\nPointLat_0=10\nPointLon_1=180\nPointLat_1=10\n"
+            "PointLon_2=180\nPointLat_2=0\nPointLon_3=160\nPointLat_3=0\nPointLon_4=NAN\nPointLat_4=NAN\n"
+            "PointLon_5=-180\nPointLat_5=10\nPointLon_6=-135\nPointLat_6=10\nPointLon_7=-135\n"
+            "PointLat_7=0\nPointLon_8=-180\nPointLat_8=0\n");
+        const auto area = rig.build(hlgJob(file));
+        ASSERT_TRUE(area.has_value());
+        EXPECT_FALSE(cg::geo::isCrossingArea(**area));
+    }
 }

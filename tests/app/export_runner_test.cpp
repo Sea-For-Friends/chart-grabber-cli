@@ -315,11 +315,14 @@ protected:
     }
 
     ExportResult run(const ResolvedSource& s, const Job& j, std::stop_token term = {},
-                     std::shared_ptr<const geo::IGeometryLonLatPolygon> where = nullptr) {
+                     std::shared_ptr<const geo::IGeometryLonLatPolygon> where = nullptr,
+                     bool overwrite = false) {
+        Job j2 = j;
+        j2.overwrite = j.overwrite || overwrite;
         Stream out;
         Stream err;
         Console console(0, true, out.get(), err.get());
-        auto r = app::exportSource(s, j, where ? where : area(), *app_, console, term);
+        auto r = app::exportSource(s, j2, where ? where : area(), *app_, console, term);
         EXPECT_EQ(out.text(), QByteArray()); // the runner prints nothing on stdout
         return r;
     }
@@ -828,4 +831,20 @@ TEST_F(ExportRunnerTest, T0524_AnAreaThatIsNotCutKeepsTheCentreOfTheExporter) {
     ASSERT_EQ(r.outcome, ExportOutcome::Written) << qPrintable(r.error);
     EXPECT_EQ(scalar(out_, "SELECT value FROM metadata WHERE name='center'"),
               QStringLiteral("0.00000000,0.00000000,2"));
+}
+
+// A narrow area at a low zoom: the centre is chosen in longitude and latitude, not in the few pixels the area
+// has at that zoom. Both parts are 0.1 degree wide; the first one is taken.
+TEST_F(ExportRunnerTest, T0524_CentreOfANarrowAreaAtALowZoomIsInsideTheArea) {
+    const auto where = acrossArea(*app_->lonLatFactory(), 179.9, -179.9, 40, 20);
+    for (const quint8 zoom : {0, 2}) {
+        SCOPED_TRACE(static_cast<int>(zoom));
+        const auto map = zoom == 0 ? makeMap({{0, 0}}, 0) : makeMap({{3, 1}, {0, 1}});
+        ResolvedSource s = source(map);
+        s.zooms = {zoom};
+        const ExportResult r = run(s, job(), {}, where, true);
+        ASSERT_EQ(r.outcome, ExportOutcome::Written) << qPrintable(r.error);
+        EXPECT_EQ(scalar(out_, "SELECT value FROM metadata WHERE name='center'"),
+                  QStringLiteral("179.95000000,30.00000000,%1").arg(zoom));
+    }
 }

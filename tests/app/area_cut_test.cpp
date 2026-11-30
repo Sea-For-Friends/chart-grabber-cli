@@ -112,3 +112,23 @@ TEST(AreaCut, ARingOnlyBeyond180LandsInTheNextWorldWholeAndOneBeyond540InTheOneA
     EXPECT_EQ(west[0].world, -1);
     EXPECT_NEAR(west[0].rings[0].front().lon, 177, 1e-9);
 }
+
+// A comb: a spine west of 180 with three teeth that reach east of it. The east side is three separate rings.
+TEST(AreaCut, ACombWithThreeTeethIsThreeRingsOnTheFarSide) {
+    const Ring comb{{170, 0},  {190, 0},  {190, 2},  {175, 2},  {175, 10}, {190, 10}, {190, 12},
+                    {175, 12}, {175, 20}, {190, 20}, {190, 22}, {175, 22}, {175, 30}, {170, 30}};
+    const auto worlds = cutIntoWorlds(comb, *projection());
+    ASSERT_EQ(worlds.size(), 2u);
+    ASSERT_EQ(worlds[0].rings.size(), 1u);
+    ASSERT_EQ(worlds[1].rings.size(), 3u);
+    std::vector<double> lows;
+    for (const Ring& tooth : worlds[1].rings) {
+        const auto [low, high] = latRange(tooth);
+        EXPECT_NEAR(high - low, 2, 1e-3);
+        lows.push_back(low);
+    }
+    std::ranges::sort(lows);
+    EXPECT_NEAR(lows[0], 0, 1e-6);
+    EXPECT_NEAR(lows[1], 10, 1e-3);
+    EXPECT_NEAR(lows[2], 20, 1e-3);
+}

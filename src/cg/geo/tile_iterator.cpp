@@ -347,6 +347,13 @@ constexpr double kTileEdgePixels = 256.0;
 constexpr double kHair = 1e-6; // pixels
 constexpr double kThinPixels = 2.0;
 
+// The part meets the box of the tile shrunk by the hair.
+bool outlineHit(const IProjection& projection, const IGeometryProjectedSinglePolygon& polygon, int x, int y) {
+    const DoubleRect box = projection.tilePos2PixelRectFloat(PointI{x, y});
+    return polygon.isRectIntersectPolygon(
+        DoubleRect{box.left + kHair, box.top + kHair, box.right - kHair, box.bottom - kHair});
+}
+
 RectI emptyIfNone(const RectI& r) {
     return r.right > r.left && r.bottom > r.top ? r : RectI{};
 }
@@ -364,9 +371,7 @@ TileIteratorByParts::TileIteratorByParts(ProjectionPtr projection, std::vector<T
         const DoubleRect b = given.bounds;
         Part part;
         part.polygon = given.polygon;
-        // A part under two pixels in one direction is not tested against its outline (the projection thins it
-        // to a sliver, if it leaves anything): it takes the tiles of its bounds.
-        part.forced = !part.polygon || std::min(b.right - b.left, b.bottom - b.top) < kThinPixels;
+        part.forced = !part.polygon;
         // The tiles whose box, shrunk by the hair, meets the bounds (the test is inclusive).
         part.tiles = RectI{static_cast<int>(std::ceil((b.left + kHair) / kTileEdgePixels)) - 1,
                            static_cast<int>(std::ceil((b.top + kHair) / kTileEdgePixels)) - 1,
@@ -386,6 +391,17 @@ TileIteratorByParts::TileIteratorByParts(ProjectionPtr projection, std::vector<T
         if (part.tiles.right <= part.tiles.left) {
             continue;
         }
+        // A part under two pixels in one direction may be thinned by the projection to a sliver that touches
+        // no tile: only then it takes the tiles of its bounds.
+        if (!part.forced && std::min(b.right - b.left, b.bottom - b.top) < kThinPixels) {
+            bool any = false;
+            for (int x = part.tiles.left; x < part.tiles.right && !any; ++x) {
+                for (int y = part.tiles.top; y < part.tiles.bottom && !any; ++y) {
+                    any = outlineHit(*projection_, *part.polygon, x, y);
+                }
+            }
+            part.forced = !any;
+        }
         if (first) {
             all = part.tiles;
             first = false;
@@ -402,8 +418,6 @@ TileIteratorByParts::TileIteratorByParts(ProjectionPtr projection, std::vector<T
 }
 
 bool TileIteratorByParts::hit(int x, int y) const {
-    DoubleRect box{};
-    bool boxReady = false;
     for (const Part& part : parts_) {
         if (x < part.tiles.left || x >= part.tiles.right || y < part.tiles.top || y >= part.tiles.bottom) {
             continue;
@@ -411,12 +425,7 @@ bool TileIteratorByParts::hit(int x, int y) const {
         if (part.forced) {
             return true;
         }
-        if (!boxReady) {
-            box = projection_->tilePos2PixelRectFloat(PointI{x, y});
-            box = DoubleRect{box.left + kHair, box.top + kHair, box.right - kHair, box.bottom - kHair};
-            boxReady = true;
-        }
-        if (part.polygon->isRectIntersectPolygon(box)) {
+        if (outlineHit(*projection_, *part.polygon, x, y)) {
             return true;
         }
     }
