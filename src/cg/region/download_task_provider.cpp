@@ -40,7 +40,8 @@ void DownloadTaskProvider::prepareDataProviders() {
         const geo::ProjectionPtr projection = mapType_->projectionSet()->zoom(zoom);
         std::vector<geo::DoublePoint> scratch;
         auto projected = projectedFactory_->createPolygonByLonLatPolygon(*projection, *polygon_, scratch);
-        dataProviders_.emplace_back(projection, std::move(projected), partsCount_);
+        dataProviders_.emplace_back(projection, std::move(projected), partsCount_,
+                                    geo::isCrossingArea(*polygon_));
     }
 
     prepared_ = true;

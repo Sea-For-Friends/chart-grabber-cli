@@ -8,16 +8,20 @@
 // for one odd- and one even-sized rect, and one polygon-clipped column-major case.
 
 #include "cg/geo/datum.h"
+#include "cg/geo/geometry_factory.h"
 #include "cg/geo/geometry_projected.h"
 #include "cg/geo/hash_seed.h"
 #include "cg/geo/projection_set.h"
 #include "cg/geo/projection_type.h"
+#include "cg/geo/tile_count.h"
 #include "cg/geo/tile_iterator.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <set>
 #include <vector>
 
 using cg::geo::DatumFactory;
@@ -35,6 +39,7 @@ using cg::geo::ProjectionPtr;
 using cg::geo::ProjectionSetFactory;
 using cg::geo::RectI;
 using cg::geo::ScanOrder;
+using cg::geo::TileIteratorByParts;
 using cg::geo::TileIteratorByPolygon;
 using cg::geo::TileIteratorByRect;
 using cg::geo::TileIteratorSpiralByRect;
@@ -167,4 +172,139 @@ TEST(TileIteratorByPolygon, ColumnMajorClippedOrder) {
     const std::vector<PointI> expected = {{0, 0}, {0, 1}, {0, 2}, {1, 0}, {1, 1}, {2, 0}};
     EXPECT_EQ(collectAll(iter), expected);
     EXPECT_EQ(iter.tilesTotal(), static_cast<qint64>(expected.size()));
+}
+
+// ---- Walks of a polygon of several parts ----------------------------------------------------------------
+
+namespace {
+
+using SinglePtr = std::shared_ptr<const cg::geo::IGeometryProjectedSinglePolygon>;
+
+SinglePtr rectPart(double left, double top, double right, double bottom) {
+    const DoubleRect bounds{left, top, right, bottom};
+    const GeometryProjectedContourPtr outer = std::make_shared<const GeometryProjectedContour>(
+        bounds, makePoints({{left, top}, {right, top}, {right, bottom}, {left, bottom}}));
+    return std::make_shared<const GeometryProjectedSinglePolygon>(bounds, outer,
+                                                                  std::vector<GeometryProjectedContourPtr>{});
+}
+
+// A part that records the columns it was asked about.
+class CountingPart final : public cg::geo::IGeometryProjectedSinglePolygon {
+public:
+    CountingPart(SinglePtr inner, std::set<int>& columns) : inner_(std::move(inner)), columns_(columns) {}
+    DoubleRect bounds() const noexcept override { return inner_->bounds(); }
+    bool isPointInPolygon(DoublePoint p) const override { return inner_->isPointInPolygon(p); }
+    bool isPointOnBorder(DoublePoint p, double d) const override { return inner_->isPointOnBorder(p, d); }
+    cg::geo::RectWithPolygonIntersection checkRectIntersection(const DoubleRect& r) const override {
+        return inner_->checkRectIntersection(r);
+    }
+    bool isRectIntersectPolygon(const DoubleRect& r) const override {
+        columns_.insert(static_cast<int>(r.left / 256));
+        return inner_->isRectIntersectPolygon(r);
+    }
+    bool isRectIntersectBorder(const DoubleRect& r) const override {
+        return inner_->isRectIntersectBorder(r);
+    }
+    double calcArea() const override { return inner_->calcArea(); }
+    const GeometryProjectedContourPtr& outerBorder() const override { return inner_->outerBorder(); }
+    std::size_t holeCount() const noexcept override { return inner_->holeCount(); }
+    const GeometryProjectedContourPtr& holeBorder(std::size_t i) const override {
+        return inner_->holeBorder(i);
+    }
+
+private:
+    SinglePtr inner_;
+    std::set<int>& columns_;
+};
+
+std::shared_ptr<const cg::geo::IGeometryProjectedPolygon> multiOf(std::vector<SinglePtr> parts) {
+    DoubleRect bounds = parts.front()->bounds();
+    for (const SinglePtr& part : parts) {
+        const DoubleRect b = part->bounds();
+        bounds = DoubleRect{std::min(bounds.left, b.left), std::min(bounds.top, b.top),
+                            std::max(bounds.right, b.right), std::max(bounds.bottom, b.bottom)};
+    }
+    return std::make_shared<const cg::geo::GeometryProjectedMultiPolygon>(bounds, std::move(parts));
+}
+
+} // namespace
+
+TEST(TileIteratorByPolygon, MultiPolygonWalkSkipsTheColumnsOfTheGapAndKeepsTheOrder) {
+    auto factory = makeSetFactory();
+    const ProjectionPtr projection = atZoom(factory, kProjEpsgGoogle, 6); // 16384 pixels, 64 columns
+    // Parts a world apart, one edge of each exactly on a tile border (x = 512 and x = 15872 = 62 * 256).
+    const SinglePtr west = rectPart(15872, 3000, 16384, 3300);
+    const SinglePtr east = rectPart(0, 3010, 512, 3290);
+    std::set<int> columns;
+    const auto counted = multiOf(
+        {std::make_shared<CountingPart>(west, columns), std::make_shared<CountingPart>(east, columns)});
+    TileIteratorByPolygon iter(projection, counted);
+    const std::vector<PointI> got = collectAll(iter);
+
+    // Only the columns a part can touch: 0, 1, 2 (the border tile of x = 512), 61 (the border tile of x =
+    // 15872), 62, 63.
+    EXPECT_EQ(columns, (std::set<int>{0, 1, 2, 61, 62, 63}));
+
+    // The same tiles in the same order as the walk of every column of the band.
+    const auto whole = multiOf({west, east});
+    std::vector<PointI> expected;
+    for (int x = 0; x < 64; ++x) {
+        for (int y = 11; y < 13; ++y) {
+            if (whole->isRectIntersectPolygon(projection->tilePos2PixelRectFloat(PointI{x, y}))) {
+                expected.push_back(PointI{x, y});
+            }
+        }
+    }
+    ASSERT_FALSE(expected.empty());
+    EXPECT_EQ(got, expected);
+    EXPECT_TRUE(std::ranges::is_sorted(
+        got, [](PointI a, PointI b) { return a.x() != b.x() ? a.x() < b.x() : a.y() < b.y(); }));
+}
+
+TEST(TileIteratorByParts, ABorderOfATileTakesNoTileAndTheCountIsTheWalk) {
+    auto factory = makeSetFactory();
+    const ProjectionPtr projection = atZoom(factory, kProjEpsgGoogle, 4); // 4096 pixels, 16 columns
+    // West part ends on the right edge of the world; east part ends exactly on the border x = 512.
+    const auto area = multiOf({rectPart(3584, 300, 4096, 500), rectPart(0, 300, 512, 500)});
+    TileIteratorByParts iter(projection, cg::geo::projectedParts(area));
+    EXPECT_EQ(iter.tilesTotal(), 4);
+    EXPECT_EQ(iter.tilesRect().rect(), (RectI{0, 1, 16, 2}));
+    const std::vector<PointI> expected = {{0, 1}, {1, 1}, {14, 1}, {15, 1}};
+    EXPECT_EQ(collectAll(iter), expected);
+}
+
+TEST(TileIteratorByParts, APartThinnerThanAPixelAndTheWholeWorldTileAtZoomZero) {
+    auto factory = makeSetFactory();
+    const ProjectionPtr z4 = atZoom(factory, kProjEpsgGoogle, 4);
+    // 0.0001 pixel wide, inside a tile: still one tile; the other part gives the others.
+    const auto thin = multiOf({rectPart(4095.9999, 300, 4096, 500), rectPart(0, 300, 300, 500)});
+    TileIteratorByParts thinIter(z4, cg::geo::projectedParts(thin));
+    EXPECT_EQ(thinIter.tilesTotal(), 3);
+    const std::vector<PointI> expectedThin = {{0, 1}, {1, 1}, {15, 1}};
+    EXPECT_EQ(collectAll(thinIter), expectedThin);
+
+    // Zoom 0: both parts lie in the one tile; it is counted and walked once.
+    const ProjectionPtr z0 = atZoom(factory, kProjEpsgGoogle, 0);
+    const auto world = multiOf({rectPart(200, 100, 256, 150), rectPart(0, 100, 50, 150)});
+    TileIteratorByParts z0Iter(z0, cg::geo::projectedParts(world));
+    EXPECT_EQ(z0Iter.tilesTotal(), 1);
+    EXPECT_EQ(collectAll(z0Iter), (std::vector<PointI>{{0, 0}}));
+}
+
+TEST(TileIteratorByParts, StartPointAndBudgetContinueTheSameWalkAndTheSplitCoversItOnce) {
+    auto factory = makeSetFactory();
+    const ProjectionPtr projection = atZoom(factory, kProjEpsgGoogle, 4);
+    const auto area = multiOf({rectPart(3584, 300, 4096, 900), rectPart(0, 300, 512, 900)});
+    TileIteratorByParts all(projection, cg::geo::projectedParts(area));
+    const std::vector<PointI> full = collectAll(all);
+    ASSERT_EQ(full.size(), 12u); // 2 + 2 columns, rows 1..3 (y 300..900 is 256..1024: rows 1, 2, 3)
+    TileIteratorByParts from(projection, cg::geo::projectedParts(area), 5, full[4]);
+    EXPECT_EQ(collectAll(from), (std::vector<PointI>(full.begin() + 4, full.begin() + 9)));
+
+    TileIteratorByParts split(projection, cg::geo::projectedParts(area));
+    const cg::geo::PolygonSplit parts = cg::geo::splitByIterator(split, 3, 12);
+    ASSERT_EQ(parts.tilesCount.size(), 3u);
+    EXPECT_EQ(parts.tilesCount, (std::vector<qint64>{4, 4, 4}));
+    EXPECT_EQ(parts.startPoints[1], full[4]);
+    EXPECT_EQ(parts.startPoints[2], full[8]);
 }

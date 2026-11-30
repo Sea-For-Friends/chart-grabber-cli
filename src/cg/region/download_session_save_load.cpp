@@ -132,6 +132,11 @@ void DownloadSession::save(core::IConfigWriter& sessionSection) {
     sessionSection.writeInt(u"WorkerIndex", workerIndex_);
 
     geo::writePolygon(sessionSection, polygon_);
+    // New key (not in the legacy file): the area is cut at the 180 degree meridian and is walked part by
+    // part. A reader that does not know it walks the same polygon the legacy way.
+    if (polygon_ && geo::isCrossingArea(*polygon_)) {
+        sessionSection.writeBool(u"AcrossAntimeridian", true);
+    }
 }
 
 void DownloadSession::load(const core::IConfigProviderPtr& sessionSection,
@@ -220,9 +225,14 @@ void DownloadSession::load(const core::IConfigProviderPtr& sessionSection,
         }
     }
 
-    const PolygonPtr vPolygon = geo::readPolygon(section, lonLatFactory);
+    PolygonPtr vPolygon = geo::readPolygon(section, lonLatFactory);
     if (!vPolygon) {
         throw std::runtime_error("Empty polygon");
+    }
+    if (section.readBool(u"AcrossAntimeridian", false)) {
+        if (auto parts = std::dynamic_pointer_cast<const geo::IGeometryLonLatMultiPolygon>(vPolygon)) {
+            vPolygon = std::make_shared<const geo::GeometryLonLatCrossingPolygon>(std::move(parts));
+        }
     }
 
     // assigned only now: a throw above leaves the session untouched (:447-477)

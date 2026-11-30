@@ -257,4 +257,33 @@ private:
     std::vector<GeometryLonLatSinglePolygonPtr> items_;
 };
 
+// New code (no legacy unit): an area cut at the 180 degree meridian. Its parts are separate polygons inside
+// +-180, one meeting each edge of the world. It is the multi-polygon it wraps in every respect (hash, bounds,
+// parts), and it tells the tile walk and the tile count to use one rule per part (tile_iterator.h,
+// TileIteratorByParts). It is made by the job's area builder and by a session that was saved with the mark.
+class GeometryLonLatCrossingPolygon final : public IGeometryLonLatMultiPolygon {
+public:
+    explicit GeometryLonLatCrossingPolygon(std::shared_ptr<const IGeometryLonLatMultiPolygon> parts) noexcept
+        : parts_(std::move(parts)) {}
+
+    [[nodiscard]] core::HashValue hash() const noexcept override { return parts_->hash(); }
+    [[nodiscard]] LonLatRect bounds() const noexcept override { return parts_->bounds(); }
+    [[nodiscard]] LonLat goToPoint() const override { return parts_->goToPoint(); }
+    [[nodiscard]] std::size_t count() const noexcept override { return parts_->count(); }
+    [[nodiscard]] const GeometryLonLatSinglePolygonPtr& item(std::size_t i) const override {
+        return parts_->item(i);
+    }
+    [[nodiscard]] bool isSameGeometry(const IGeometryLonLat& other) const override {
+        return dynamic_cast<const GeometryLonLatCrossingPolygon*>(&other) != nullptr &&
+               parts_->isSameGeometry(other);
+    }
+
+private:
+    std::shared_ptr<const IGeometryLonLatMultiPolygon> parts_;
+};
+
+[[nodiscard]] inline bool isCrossingArea(const IGeometryLonLat& area) noexcept {
+    return dynamic_cast<const GeometryLonLatCrossingPolygon*>(&area) != nullptr;
+}
+
 } // namespace cg::geo

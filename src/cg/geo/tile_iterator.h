@@ -16,6 +16,8 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <utility>
+#include <vector>
 
 namespace cg::geo {
 
@@ -99,6 +101,9 @@ private:
 // tested with isRectIntersectPolygon; the three-tier dispatch (single polygon direct / MRU-cached
 // part / linear scan setting the MRU) is kept exactly as legacy, including the deliberate
 // avoidance of polygon->isRectIntersectPolygon() for the whole shape.
+// A multi-polygon walk skips the columns that no part can touch (the range of each part is the columns whose
+// pixel box meets the part's bounds, the test every part starts with), so a polygon of two distant parts
+// is not walked across the gap. The tiles and their order are those of the full walk.
 class TileIteratorByPolygon final : public ITileIterator {
 public:
     TileIteratorByPolygon(ProjectionPtr projection,
@@ -114,6 +119,9 @@ public:
 private:
     void makeEmptySetup();
     [[nodiscard]] bool internalIntersectPolygon(const DoubleRect& r);
+    void computeColumnRanges();
+    // Moves current_ to the next column of a part at or after its column. False: none left.
+    [[nodiscard]] bool advanceToPartColumn(const RectI& r);
 
     ProjectionPtr projection_;
     std::shared_ptr<const IGeometryProjectedPolygon> polygon_;
@@ -121,10 +129,48 @@ private:
     std::shared_ptr<const IGeometryProjectedMultiPolygon> multiProjected_;
     std::shared_ptr<const IGeometryProjectedSinglePolygon> lastUsedLine_;
     TileRect rect_;
+    std::vector<std::pair<int, int>> columnRanges_; // merged, ascending, inclusive; empty = walk every column
     PointI startPoint_;
     PointI current_;
     qint64 tilesTotal_;
     bool stopOnProcessedTilesCount_ = false;
+    qint64 processedTilesCount_ = 0;
+};
+
+// New code (no legacy unit): the walk of an area cut at the 180 degree meridian
+// (GeometryLonLatCrossingPolygon), one rule per part for the count and for the walk. A tile belongs to a part
+// when the part meets the tile's pixel box shrunk by a hair, so a part that only touches the border of a tile
+// does not take it; a part that meets no tile (thinner than the hair) takes the tile of the centre of its
+// bounds. The tiles of all parts are walked column-major ascending, each once (the parts share the z0 tile),
+// only through the columns and rows of a part. tilesTotal() is the number of tiles this walk yields, so the
+// count and the walk agree at every zoom. Budget and start point behave as in TileIteratorByPolygon.
+class TileIteratorByParts final : public ITileIterator {
+public:
+    TileIteratorByParts(ProjectionPtr projection,
+                        std::vector<std::shared_ptr<const IGeometryProjectedSinglePolygon>> parts,
+                        qint64 tilesToProcess = -1, std::optional<PointI> startPoint = std::nullopt);
+
+    [[nodiscard]] bool next(PointI& tile) override;
+    void reset() override;
+    [[nodiscard]] qint64 tilesTotal() override;
+    [[nodiscard]] const TileRect& tilesRect() const override { return rect_; }
+    [[nodiscard]] ScanOrder scanOrder() const noexcept override { return ScanOrder::Cols; }
+
+private:
+    struct Part {
+        std::shared_ptr<const IGeometryProjectedSinglePolygon> polygon;
+        RectI tiles; // candidate tiles, right and bottom exclusive
+        bool forced = false;
+    };
+    [[nodiscard]] bool hit(int x, int y) const;
+
+    ProjectionPtr projection_;
+    std::vector<Part> parts_;
+    TileRect rect_;
+    PointI startPoint_;
+    PointI current_;
+    qint64 tilesTotal_;
+    bool stopOnProcessedTilesCount_;
     qint64 processedTilesCount_ = 0;
 };
 
