@@ -244,7 +244,8 @@ protected:
     }
 
     // A map whose z2 storage holds `png()` at the given tiles; also one tile of z3 (not in the job zooms).
-    std::shared_ptr<region::test::FakeMapType> makeMap(std::initializer_list<std::pair<int, int>> tiles) {
+    std::shared_ptr<region::test::FakeMapType> makeMap(std::initializer_list<std::pair<int, int>> tiles,
+                                                       quint8 tileZoom = 2) {
         const core::ContentTypeInfo* info = core::ContentTypeRegistry::standard().infoByType("image/png");
         auto cache = std::make_shared<storage::TileInfoMemCache>(100, std::chrono::milliseconds(60'000),
                                                                  storage::ClearStrategy::Never);
@@ -260,7 +261,7 @@ protected:
             EXPECT_TRUE(saved.has_value() && *saved);
         };
         for (const auto& t : tiles) {
-            save(t.first, t.second, 2);
+            save(t.first, t.second, tileZoom);
         }
         save(3, 3, 3);
         storage_ = std::make_shared<HookStorage>(ram);
@@ -313,11 +314,12 @@ protected:
         return app_->lonLatFactory()->createPolygonByRect(geo::LonLatRect{-80, 50, 80, -50});
     }
 
-    ExportResult run(const ResolvedSource& s, const Job& j, std::stop_token term = {}) {
+    ExportResult run(const ResolvedSource& s, const Job& j, std::stop_token term = {},
+                     std::shared_ptr<const geo::IGeometryLonLatPolygon> where = nullptr) {
         Stream out;
         Stream err;
         Console console(0, true, out.get(), err.get());
-        auto r = app::exportSource(s, j, area(), *app_, console, term);
+        auto r = app::exportSource(s, j, where ? where : area(), *app_, console, term);
         EXPECT_EQ(out.text(), QByteArray()); // the runner prints nothing on stdout
         return r;
     }
@@ -768,4 +770,62 @@ TEST_F(ExportRunnerTest, StaticBaseKeepsItsNameBesideASnapshotOverlay) {
     QFile::remove(out_);
     ASSERT_EQ(run(layer, j).outcome, ExportOutcome::Written);
     EXPECT_EQ(scalar(out_, sql), QStringLiteral("Слой 2026-10-15 20:10 UTC"));
+}
+
+// ---- An area cut at the 180 degree meridian
+// ---------------------------------------------------------------------
+
+namespace {
+
+// west..180 and -180..east, as buildArea makes them for a box with west above east.
+std::shared_ptr<const geo::IGeometryLonLatPolygon>
+acrossArea(const geo::GeometryLonLatFactory& factory, double west, double east, double north, double south) {
+    auto builder = factory.makePolygonBuilder();
+    builder.addPolygon(*factory.createPolygonByRect(geo::LonLatRect{west, north, 180, south}));
+    builder.addPolygon(*factory.createPolygonByRect(geo::LonLatRect{-180, north, east, south}));
+    return std::make_shared<const geo::GeometryLonLatCrossingPolygon>(
+        std::dynamic_pointer_cast<const geo::IGeometryLonLatMultiPolygon>(builder.makeStaticAndClear()));
+}
+
+} // namespace
+
+// One file holds both halves; the bounds are the whole width, the centre is inside the area, in the part that
+// is wider (west 80..180 is 100 degrees, east -180..-100 is 80), at the lowest zoom. A base map and an
+// overlay alike.
+TEST_F(ExportRunnerTest, T0524_CrossingAreaIsOneFileWithBothHalvesBoundsAcrossAndACentreInsideTheArea) {
+    const auto where = acrossArea(*app_->lonLatFactory(), 80, -100, 40, 20);
+    for (const bool overlay : {false, true}) {
+        SCOPED_TRACE(overlay);
+        ResolvedSource s = source(makeMap({{3, 1}, {0, 1}}), overlay);
+        s.outFile = dir_.filePath(overlay ? QStringLiteral("ov.mbtiles") : QStringLiteral("o.mbtiles"));
+        const ExportResult r = run(s, job(), {}, where);
+        ASSERT_EQ(r.outcome, ExportOutcome::Written) << qPrintable(r.error);
+        EXPECT_EQ(r.tiles, 2);
+        EXPECT_EQ(scalar(s.outFile,
+                         "SELECT group_concat(tile_column) FROM (SELECT tile_column FROM tiles ORDER BY "
+                         "tile_column)"),
+                  QStringLiteral("0,3"));
+        EXPECT_EQ(scalar(s.outFile, "SELECT value FROM metadata WHERE name='bounds'"),
+                  QStringLiteral("-180.00000000,0.00000000,180.00000000,66.51326044"));
+        EXPECT_EQ(scalar(s.outFile, "SELECT value FROM metadata WHERE name='center'"),
+                  QStringLiteral("130.00000000,30.00000000,2"));
+    }
+}
+
+// Zoom 0 holds one tile for both halves: it is written once and counted once.
+TEST_F(ExportRunnerTest, T0524_CrossingAreaAtZoomZeroWritesTheOneTileOnce) {
+    ResolvedSource s = source(makeMap({{0, 0}}, 0));
+    s.zooms = {0};
+    const ExportResult r = run(s, job(), {}, acrossArea(*app_->lonLatFactory(), 80, -100, 40, 20));
+    ASSERT_EQ(r.outcome, ExportOutcome::Written) << qPrintable(r.error);
+    EXPECT_EQ(r.tiles, 1);
+    EXPECT_EQ(scalar(out_, "SELECT count(*) FROM tiles"), QStringLiteral("1"));
+}
+
+// The centre of an area that is not cut stays what the exporter writes: the middle of the tile-aligned box.
+TEST_F(ExportRunnerTest, T0524_AnAreaThatIsNotCutKeepsTheCentreOfTheExporter) {
+    const ExportResult r = run(source(makeMap({{1, 1}, {2, 1}, {1, 2}})), job());
+    ASSERT_EQ(r.outcome, ExportOutcome::Written) << qPrintable(r.error);
+    EXPECT_EQ(scalar(out_, "SELECT value FROM metadata WHERE name='center'"),
+              QStringLiteral("0.00000000,0.00000000,2"));
 }

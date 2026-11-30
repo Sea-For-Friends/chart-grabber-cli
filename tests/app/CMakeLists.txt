@@ -9,6 +9,7 @@ set(CG_APP_TEST_SRCS
   gpx_route_reader_test.cpp
   export_runner_test.cpp
   download_runner_test.cpp
+  area_cut_test.cpp
   job_area_test.cpp
   job_checks_test.cpp
   http_test_server_shared.cpp

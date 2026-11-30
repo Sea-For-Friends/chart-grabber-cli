@@ -163,3 +163,17 @@ TEST_F(FillTableLocale, FillTableGolden) {
     };
     EXPECT_EQ(fillTable({a, b}, converter).join(u'\n').toStdString(), expected.join(u'\n').toStdString());
 }
+
+// An area cut at 180: the report looks at every tile of the walk, once; zoom 0 is one tile for both parts.
+TEST_F(FillReportTest, T0524_CrossingAreaReportsEveryTileOfTheWalkOnce) {
+    auto builder = app().lonLatFactory()->makePolygonBuilder();
+    builder.addPolygon(*rect(160, 30, 180, -10));
+    builder.addPolygon(*rect(-180, 30, -135, -10));
+    const auto area = std::make_shared<const cg::geo::GeometryLonLatCrossingPolygon>(
+        std::dynamic_pointer_cast<const cg::geo::IGeometryLonLatMultiPolygon>(builder.makeStaticAndClear()));
+    const auto result = fillReport(*map_, *area, std::vector<quint8>{0, 6}, app(), std::stop_token{});
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ((*result)[0].tiles, 1);
+    EXPECT_EQ((*result)[1].tiles, 96);
+    EXPECT_EQ(storage_->calls.size(), 97U);
+}

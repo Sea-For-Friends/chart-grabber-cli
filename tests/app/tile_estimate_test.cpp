@@ -453,3 +453,24 @@ TEST_F(TileEstimateTest, RectangleJustOverOnePixelWideCountsItsTileAtZoomZero) {
     EXPECT_EQ((*result)[0].bboxTiles, 1);
     EXPECT_EQ(iterate(0, area).size(), 1U);
 }
+
+// An area cut at 180: the count is the walk at every zoom (one tile at zoom 0 for both parts), and the `bbox`
+// column is the sum of the rectangles of the parts, not the rectangle round the whole width of the world.
+TEST_F(TileEstimateTest, T0524_CrossingAreaCountsWhatTheWalkYieldsAndBboxIsTheSumOfItsParts) {
+    auto builder = app().lonLatFactory()->makePolygonBuilder();
+    builder.addPolygon(*rect(160, 30, 180, -10));
+    builder.addPolygon(*rect(-180, 30, -135, -10));
+    const auto area = std::make_shared<const cg::geo::GeometryLonLatCrossingPolygon>(
+        std::dynamic_pointer_cast<const cg::geo::IGeometryLonLatMultiPolygon>(builder.makeStaticAndClear()));
+    const auto result = run({0, 3, 6}, area);
+    ASSERT_TRUE(result.has_value());
+    ASSERT_EQ(result->size(), 3U);
+    for (const ZoomEstimate& estimate : *result) {
+        EXPECT_EQ(static_cast<size_t>(estimate.tiles), iterate(estimate.zoom, area).size())
+            << static_cast<int>(estimate.zoom);
+    }
+    EXPECT_EQ((*result)[0].tiles, 1);
+    EXPECT_EQ((*result)[0].bboxTiles, 2);  // one tile for each part's own box
+    EXPECT_EQ((*result)[2].tiles, 96);     // (8 + 4 columns) * 8 rows; the edge at -135 takes no extra column
+    EXPECT_EQ((*result)[2].bboxTiles, 96); // the same boxes, summed
+}

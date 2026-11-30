@@ -1028,3 +1028,20 @@ TEST_F(JobChecksTest, AreaSizeRefusesOnlyTheZoomWhoseBoundingTileRectangleExceed
     EXPECT_FALSE(cg::app::refusalForAreaSize(*map(Png), *box, at16).has_value());
     EXPECT_EQ(cg::app::refusalForAreaSize(*map(Png), *world, at3And16), std::optional<QString>(refusal16));
 }
+
+// An area cut at 180 is checked part by part: the width of the world is not the width of the area. Two parts
+// of half a degree each hold few tiles at zoom 20; as one band round the world (the old reading of two parts)
+// it is refused.
+TEST_F(JobChecksTest, T0524_AreaCutAt180IsCheckedPerPartAndTheSameTwoPartsWithoutTheMarkAreNot) {
+    auto builder = app_->lonLatFactory()->makePolygonBuilder();
+    builder.addPolygon(
+        *app_->lonLatFactory()->createPolygonByRect(cg::geo::LonLatRect{179.5, -17, 180, -18}));
+    builder.addPolygon(
+        *app_->lonLatFactory()->createPolygonByRect(cg::geo::LonLatRect{-180, -17, -179.5, -18}));
+    const auto parts =
+        std::dynamic_pointer_cast<const cg::geo::IGeometryLonLatMultiPolygon>(builder.makeStaticAndClear());
+    const auto across = std::make_shared<const cg::geo::GeometryLonLatCrossingPolygon>(parts);
+    const std::vector<quint8> at20{20};
+    EXPECT_FALSE(cg::app::refusalForAreaSize(*map(Png), *across, at20).has_value());
+    EXPECT_TRUE(cg::app::refusalForAreaSize(*map(Png), *parts, at20).has_value());
+}

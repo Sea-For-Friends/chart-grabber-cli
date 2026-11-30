@@ -825,3 +825,52 @@ TEST(JobAreaAcross180, HlgTwoRingsWithinTheRangeAreLeftAlone) {
     EXPECT_FALSE(cg::geo::isCrossingArea(**area));
     EXPECT_TRUE(rig.warnings.isEmpty());
 }
+
+TEST(JobAreaAcross180, HlgRingWithAHoleOverTheSeamIsTheSameTilesAsTheShapeMovedBy90Degrees) {
+    // The hole is given in the frame of the ring (178..182) and in the frame of the world (-182..-178): both
+    // read as the same hole. The oracle is the same shape moved by -90 degrees, a ring that crosses nothing.
+    const auto write = [](const QTemporaryDir& dir, const Pts& outer, const Pts& hole, const QString& name) {
+        GeometryLonLatFactory factory;
+        auto builder = factory.makePolygonBuilder();
+        builder.addOuter(std::make_shared<const Pts>(outer));
+        builder.addHole(std::make_shared<const Pts>(hole));
+        auto root = cg::core::ConfigProviderIni::wrap(std::make_shared<cg::core::IniFile>());
+        auto writer = root->orCreateSubItem(QStringLiteral("HIGHLIGHTING"));
+        cg::geo::writePolygon(*writer, std::dynamic_pointer_cast<const cg::geo::IGeometryLonLatPolygon>(
+                                           builder.makeStaticAndClear()));
+        const QString path = dir.filePath(name);
+        EXPECT_TRUE(root->file().saveAs(path).has_value());
+        return path;
+    };
+    QTemporaryDir dir;
+    const Pts moved{{80, -10}, {100, -10}, {100, -30}, {80, -30}};
+    const Pts movedHole{{88, -18}, {92, -18}, {92, -22}, {88, -22}};
+    Rig plain;
+    const auto away = plain.build(hlgJob(write(dir, moved, movedHole, QStringLiteral("away.hlg"))));
+    ASSERT_TRUE(away.has_value());
+    EXPECT_FALSE(cg::geo::isCrossingArea(**away));
+
+    for (const double holeShift : {0.0, -360.0}) {
+        SCOPED_TRACE(holeShift);
+        Rig rig;
+        Pts hole = movedHole;
+        for (LonLat& p : hole) {
+            p.lon += 90 + holeShift;
+        }
+        Pts outer = moved;
+        for (LonLat& p : outer) {
+            p.lon += 90;
+        }
+        const auto across = rig.build(hlgJob(write(dir, outer, hole, QStringLiteral("across.hlg"))));
+        ASSERT_TRUE(across.has_value());
+        EXPECT_TRUE(cg::geo::isCrossingArea(**across));
+        for (const quint8 zoom : {3, 5, 7}) {
+            const int columns = 1 << zoom;
+            Tiles shifted;
+            for (const auto& [x, y] : tilesOf(rig, *across, zoom)) {
+                shifted.insert({((x - columns / 4) % columns + columns) % columns, y});
+            }
+            EXPECT_EQ(shifted, tilesOf(plain, *away, zoom)) << static_cast<int>(zoom);
+        }
+    }
+}

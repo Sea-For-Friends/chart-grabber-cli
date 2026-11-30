@@ -271,3 +271,45 @@ TEST(T0018BRework, NullProjectedPolygonEmptyIteratorAndTwoPointPerimeterDoubled)
         EXPECT_NEAR(calc.calcPolygonPerimeter(polygon), 2.0 * distance, 1.0);
     }
 }
+
+// The older rule for a polygon of several parts, which a session saved by an earlier version still uses: the
+// count is the sum of the parts' own counts, the walk also takes the tiles that only touch a border, and a
+// download stops after the count. Two parts, 160..180 and -180..-135 (an inner edge on a tile border at zoom
+// 6), lat 30..-10: the count is 96 (4 + 8 columns of 8 rows) and the walk 104 (the column that touches -135
+// as well), so 8 tiles at the high columns are never asked for. A crossing area uses TileIteratorByParts
+// instead and its count is its walk.
+TEST(TileIteratorFactory, OlderTwoPartPolygonCountsFewerTilesThanItWalksAndACrossingAreaDoesNot) {
+    auto factory = makeSetFactory();
+    const ProjectionPtr projection = atZoom(factory, kProjEpsgGoogle, 6);
+    cg::geo::GeometryLonLatFactory lonLat;
+    auto builder = lonLat.makePolygonBuilder();
+    builder.addPolygon(*lonLat.createPolygonByRect({160, 30, 180, -10}));
+    builder.addPolygon(*lonLat.createPolygonByRect({-180, 30, -135, -10}));
+    const auto multi =
+        std::dynamic_pointer_cast<const cg::geo::IGeometryLonLatMultiPolygon>(builder.makeStaticAndClear());
+    ASSERT_TRUE(multi != nullptr);
+
+    const TileIteratorFactory iterators(std::make_shared<const GeometryProjectedFactory>());
+    const auto walked = [](cg::geo::ITileIterator& iterator) {
+        qint64 n = 0;
+        PointI tile;
+        while (iterator.next(tile)) {
+            ++n;
+        }
+        return n;
+    };
+    auto older = iterators.makeTileIterator(projection, multi);
+    std::vector<cg::geo::DoublePoint> scratch;
+    const auto projected =
+        GeometryProjectedFactory{}.createPolygonByLonLatPolygon(*projection, *multi, scratch);
+    EXPECT_EQ(cg::geo::calcTileCountInProjectedPolygon(*projection, *projected), 96);
+    EXPECT_EQ(walked(*older), 104);
+    auto budgeted = iterators.makeTileIterator(projection, multi, 96);
+    EXPECT_EQ(walked(*budgeted), 96);
+
+    const auto crossing = std::make_shared<const cg::geo::GeometryLonLatCrossingPolygon>(multi);
+    auto parts = iterators.makeTileIterator(projection, crossing);
+    const qint64 counted = parts->tilesTotal();
+    EXPECT_EQ(counted, 96);
+    EXPECT_EQ(walked(*parts), 96);
+}
