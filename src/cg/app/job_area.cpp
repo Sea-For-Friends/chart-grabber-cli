@@ -16,8 +16,10 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <optional>
 #include <ranges>
 #include <set>
+#include <span>
 #include <vector>
 
 namespace cg::app {
@@ -223,6 +225,55 @@ std::expected<Polygon, CliError> rectangleArea(const Job& job, const geo::Geomet
     return polygon;
 }
 
+// A ring of a .hlg file: the text of its refusal, or nothing. An edge that turns more than 180 degrees of
+// longitude (the closing edge too) is refused, as is a ring that turns round the world; the edge from -180 to
+// 180 (both within 1e-6) is the whole-width ring of a world rectangle and stays as it was, but only when the
+// ring read the short way has no width.
+std::optional<QString> hlgRingRefusal(std::span<const geo::LonLat> ring, const QString& file) {
+    constexpr double kTolerance = 1e-6;
+    if (ring.size() < 2) {
+        return std::nullopt;
+    }
+    const std::vector<double> lons = unwrapLongitudes(ring);
+    double closing = ring.front().lon - ring.back().lon;
+    while (closing > 180.0) {
+        closing -= 360.0;
+    }
+    while (closing < -180.0) {
+        closing += 360.0;
+    }
+    const double turn = lons.back() + closing - lons.front();
+    if (std::abs(turn) > kTolerance) {
+        return QStringLiteral(
+                   "%1: a ring goes once or more round the world (its longitude turns by %2°); cut it "
+                   "into rings that do not")
+            .arg(file)
+            .arg(turn);
+    }
+    const auto [low, high] = std::ranges::minmax(lons);
+    for (std::size_t i = 0; i < ring.size(); ++i) {
+        const geo::LonLat a = ring[i];
+        const geo::LonLat b = ring[(i + 1) % ring.size()];
+        if (std::abs(b.lon - a.lon) <= 180.0) {
+            continue;
+        }
+        const bool wholeWidth =
+            (std::abs(a.lon + 180.0) <= kTolerance && std::abs(b.lon - 180.0) <= kTolerance) ||
+            (std::abs(a.lon - 180.0) <= kTolerance && std::abs(b.lon + 180.0) <= kTolerance);
+        if (wholeWidth && high - low <= kTolerance) {
+            continue;
+        }
+        return QStringLiteral(
+                   "%1: a ring has an edge longer than 180° of longitude (from %2 to %3); it would "
+                   "go the long way round the world. Put a vertex in the middle of the edge, or write "
+                   "the longitudes past 180 (179 and 181) instead of 179 and -179")
+            .arg(file)
+            .arg(a.lon)
+            .arg(b.lon);
+    }
+    return std::nullopt;
+}
+
 std::expected<Polygon, CliError> polygonFileArea(const Job& job, const geo::GeometryLonLatFactory& factory,
                                                  const geo::IProjection& projection,
                                                  const std::function<void(const QString&)>& warn) {
@@ -248,6 +299,15 @@ std::expected<Polygon, CliError> polygonFileArea(const Job& job, const geo::Geom
         singles.push_back(single);
     } else {
         return polygon;
+    }
+    for (const auto& single : singles) {
+        std::optional<QString> why = hlgRingRefusal(single->outerBorder()->points(), job.polygonFile);
+        for (std::size_t h = 0; h < single->holeCount() && !why; ++h) {
+            why = hlgRingRefusal(single->holeBorder(h)->points(), job.polygonFile);
+        }
+        if (why) {
+            return refuse(*why);
+        }
     }
     const auto beyond = [](const geo::IGeometryLonLatSinglePolygon& single) {
         const auto outside = [](const geo::LonLat& p) { return std::abs(p.lon) > 180.0; };

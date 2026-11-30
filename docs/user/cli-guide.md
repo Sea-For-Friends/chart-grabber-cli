@@ -389,7 +389,10 @@ written: …/charts/yarmouth-cowes.mbtiles  147 tiles  716.0 KB
 - An area can also be a polygon drawn in SAS.Planet and saved as a `.hlg` file: `--polygon=FILE.hlg`. Give only one of
   `--bbox`, `--route` and `--polygon`. A `.hlg` file may hold longitudes beyond 180° (up to 360°): they mean the same
   place round the world, the ring is cut at 180°, and the program prints a warning. To cross 180° in such a file, write
-  the points past 180 (179 and 181), not 179 and -179: the program reads the points as written.
+  the points past 180 (179 and 181), not 179 and -179. An edge that is longer than 180° of longitude (from 179 to -179, or
+  from -170 to 170) is refused with exit 3, because it is not clear which way round the world it goes: put a vertex in the
+  middle of the edge, or write the longitudes past 180. A ring from -180 to 180 that covers the whole width of the world
+  is still accepted. A GPX point beyond 180° is dropped, as before.
 
 ## 7. How to use a job file instead of long command lines
 
@@ -918,7 +921,7 @@ Job options (flags or --job FILE, section [Job]):
     --source=ID                     base map: GUID (with or without braces) or name
     --overlay=ID                    overlay layer: GUID or name
     --bbox=W,S,E,N                  area: rectangle in decimal degrees, '.' as decimal point; W above E crosses 180°
-    --polygon=FILE                  area: .hlg selection file; longitudes beyond 180° are wrapped
+    --polygon=FILE                  area: .hlg selection file; longitudes beyond 180° wrap, an edge over 180° is refused
     --route=FILE                    area: GPX file, the route to follow; it may cross 180°
     --route-name=NAME               which route or track of the GPX file, by its name
     --corridor-nm=N                 total width of the corridor in nautical miles; required with --route

@@ -1064,3 +1064,112 @@ TEST(JobAreaAcross180, ANewAreaThatHoldsPartsOnBothSidesOfTheSeamIsMarkedHowever
         EXPECT_FALSE(cg::geo::isCrossingArea(**area));
     }
 }
+
+// ---- .hlg edges longer than 180 degrees
+// ----------------------------------------------------------------------------
+
+namespace {
+
+std::expected<std::shared_ptr<const cg::geo::IGeometryLonLatPolygon>, cg::app::CliError>
+buildHlg(Rig& rig, const QTemporaryDir& dir, const Pts& outer) {
+    return rig.build(hlgJob(writeHlg(dir, QStringLiteral("HIGHLIGHTING"), outer, rig.factory)));
+}
+
+} // namespace
+
+TEST(JobAreaAcross180, HlgEdgeLongerThan180DegreesIsRefusedWithBothRemedies) {
+    QTemporaryDir dir;
+    struct Case {
+        const char* what;
+        Pts ring;
+    };
+    const Case cases[] = {
+        {"179 to -179", {{179, -18}, {-179, -18}, {-179, -17}, {179, -17}}},
+        {"-170 to 170, a wide ring with one long edge", {{-170, -18}, {170, -18}, {170, -17}, {-170, -17}}},
+        // the closing edge (from the last point back to the first) is long, the others are short
+        {"closing edge", {{170, 0}, {175, 10}, {-175, 10}, {-170, 0}}},
+        {"the wrapped reading has width: 179,180,-180,-179,-179,-180,180,179",
+         {{179, 0}, {180, 0}, {-180, 0}, {-179, 0}, {-179, 1}, {-180, 1}, {180, 1}, {179, 1}}},
+        {"-180 to 180 but a width elsewhere", {{-180, 0}, {180, 0}, {170, 10}}},
+    };
+    for (const Case& c : cases) {
+        Rig rig;
+        const auto area = buildHlg(rig, dir, c.ring);
+        ASSERT_FALSE(area.has_value()) << c.what;
+        EXPECT_EQ(area.error().exitCode, 3) << c.what;
+        EXPECT_TRUE(area.error().message.contains(QStringLiteral("an edge longer than 180° of longitude")))
+            << c.what << ": " << qPrintable(area.error().message);
+        EXPECT_TRUE(area.error().message.contains(QStringLiteral("a vertex in the middle")));
+        EXPECT_TRUE(area.error().message.contains(QStringLiteral("past 180 (179 and 181)")));
+    }
+}
+
+TEST(JobAreaAcross180, HlgRefusesALongEdgeOfAHoleToo) {
+    QTemporaryDir dir;
+    Rig rig;
+    const QString file = writeHlgWithHole(dir, {{-100, -20}, {100, -20}, {100, 20}, {-100, 20}},
+                                          {{-90, -5}, {90, -5}, {90, 5}, {-90, 5}}, QStringLiteral("h.hlg"));
+    // the outer ring has edges of 200 degrees, so it is refused first; give it a middle vertex per side
+    const auto outerFirst = rig.build(hlgJob(file));
+    ASSERT_FALSE(outerFirst.has_value());
+    Rig rig2;
+    const QString holeOnly =
+        writeHlgWithHole(dir, {{-100, -20}, {0, -20}, {100, -20}, {100, 20}, {0, 20}, {-100, 20}},
+                         {{-179, -5}, {179, -5}, {179, 5}, {-179, 5}}, QStringLiteral("h2.hlg"));
+    const auto area = rig2.build(hlgJob(holeOnly));
+    ASSERT_FALSE(area.has_value());
+    EXPECT_EQ(area.error().exitCode, 3);
+    EXPECT_TRUE(area.error().message.contains(QStringLiteral("an edge longer than 180°")));
+}
+
+TEST(JobAreaAcross180, HlgWholeWidthRingStaysAsItWasAlsoWithinTheTolerance) {
+    QTemporaryDir dir;
+    for (const double edge : {180.0, 179.9999999}) {
+        SCOPED_TRACE(edge);
+        Rig rig;
+        const auto area = buildHlg(rig, dir, {{-edge, -85}, {edge, -85}, {edge, 85}, {-edge, 85}});
+        ASSERT_TRUE(area.has_value()) << qPrintable(area.error().message);
+        EXPECT_FALSE(cg::geo::isCrossingArea(**area));
+        EXPECT_NEAR((*area)->bounds().left, -edge, 1e-9);
+        EXPECT_NEAR((*area)->bounds().right, edge, 1e-9);
+        EXPECT_TRUE(rig.warnings.isEmpty());
+    }
+    // 1e-4 off is not the seam: the edge is just a long one
+    Rig off;
+    EXPECT_FALSE(
+        buildHlg(off, dir, {{-179.9999, -85}, {179.9999, -85}, {179.9999, 85}, {-179.9999, 85}}).has_value());
+}
+
+TEST(JobAreaAcross180, HlgRingThatTurnsRoundTheWorldIsRefusedWithItsOwnText) {
+    QTemporaryDir dir;
+    // two edges of exactly 180 and an edge from -180 to 180: the short way round turns by -360
+    Rig a;
+    const auto seamAndTwoHalves = buildHlg(a, dir, {{-180, 0}, {180, 0}, {0, 10}});
+    ASSERT_FALSE(seamAndTwoHalves.has_value());
+    EXPECT_EQ(seamAndTwoHalves.error().exitCode, 3);
+    EXPECT_TRUE(seamAndTwoHalves.error().message.contains(QStringLiteral("round the world")))
+        << qPrintable(seamAndTwoHalves.error().message);
+    // a triangle round the pole: 0, 120, -120
+    Rig b;
+    const auto triangle = buildHlg(b, dir, {{0, 10}, {120, 10}, {-120, 10}});
+    ASSERT_FALSE(triangle.has_value());
+    EXPECT_EQ(triangle.error().exitCode, 3);
+    EXPECT_TRUE(triangle.error().message.contains(QStringLiteral("round the world")));
+}
+
+TEST(JobAreaAcross180, HlgVerticesUpTo360AreWrappedAndEdgesWithMiddleVerticesPass) {
+    QTemporaryDir dir;
+    Rig a;
+    const auto atTheLimit = buildHlg(a, dir, {{359, -18}, {360, -18}, {360, -17}, {359, -17}});
+    ASSERT_TRUE(atTheLimit.has_value()) << qPrintable(atTheLimit.error().message);
+    EXPECT_NEAR((*atTheLimit)->bounds().left, -1, 1e-9);
+    EXPECT_NEAR((*atTheLimit)->bounds().right, 0, 1e-9);
+    // the same wide ring as in the refusal, with a vertex in the middle of each long edge
+    Rig b;
+    const auto wide =
+        buildHlg(b, dir, {{-170, -18}, {0, -18}, {170, -18}, {170, -17}, {0, -17}, {-170, -17}});
+    ASSERT_TRUE(wide.has_value()) << qPrintable(wide.error().message);
+    EXPECT_NEAR((*wide)->bounds().left, -170, 1e-9);
+    EXPECT_NEAR((*wide)->bounds().right, 170, 1e-9);
+    EXPECT_FALSE(cg::geo::isCrossingArea(**wide));
+}
