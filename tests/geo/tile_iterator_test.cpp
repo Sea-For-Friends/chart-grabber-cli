@@ -217,6 +217,16 @@ private:
     std::set<int>& columns_;
 };
 
+std::vector<cg::geo::TilePart>
+partsOf(const std::shared_ptr<const cg::geo::IGeometryProjectedPolygon>& polygon) {
+    std::vector<cg::geo::TilePart> parts;
+    const auto multi = std::dynamic_pointer_cast<const cg::geo::IGeometryProjectedMultiPolygon>(polygon);
+    for (std::size_t i = 0; i < multi->count(); ++i) {
+        parts.push_back({multi->item(i), multi->item(i)->bounds()});
+    }
+    return parts;
+}
+
 std::shared_ptr<const cg::geo::IGeometryProjectedPolygon> multiOf(std::vector<SinglePtr> parts) {
     DoubleRect bounds = parts.front()->bounds();
     for (const SinglePtr& part : parts) {
@@ -266,7 +276,7 @@ TEST(TileIteratorByParts, ABorderOfATileTakesNoTileAndTheCountIsTheWalk) {
     const ProjectionPtr projection = atZoom(factory, kProjEpsgGoogle, 4); // 4096 pixels, 16 columns
     // West part ends on the right edge of the world; east part ends exactly on the border x = 512.
     const auto area = multiOf({rectPart(3584, 300, 4096, 500), rectPart(0, 300, 512, 500)});
-    TileIteratorByParts iter(projection, cg::geo::projectedParts(area));
+    TileIteratorByParts iter(projection, partsOf(area));
     EXPECT_EQ(iter.tilesTotal(), 4);
     EXPECT_EQ(iter.tilesRect().rect(), (RectI{0, 1, 16, 2}));
     const std::vector<PointI> expected = {{0, 1}, {1, 1}, {14, 1}, {15, 1}};
@@ -278,7 +288,7 @@ TEST(TileIteratorByParts, APartThinnerThanAPixelAndTheWholeWorldTileAtZoomZero) 
     const ProjectionPtr z4 = atZoom(factory, kProjEpsgGoogle, 4);
     // 0.0001 pixel wide, inside a tile: still one tile; the other part gives the others.
     const auto thin = multiOf({rectPart(4095.9999, 300, 4096, 500), rectPart(0, 300, 300, 500)});
-    TileIteratorByParts thinIter(z4, cg::geo::projectedParts(thin));
+    TileIteratorByParts thinIter(z4, partsOf(thin));
     EXPECT_EQ(thinIter.tilesTotal(), 3);
     const std::vector<PointI> expectedThin = {{0, 1}, {1, 1}, {15, 1}};
     EXPECT_EQ(collectAll(thinIter), expectedThin);
@@ -286,7 +296,7 @@ TEST(TileIteratorByParts, APartThinnerThanAPixelAndTheWholeWorldTileAtZoomZero) 
     // Zoom 0: both parts lie in the one tile; it is counted and walked once.
     const ProjectionPtr z0 = atZoom(factory, kProjEpsgGoogle, 0);
     const auto world = multiOf({rectPart(200, 100, 256, 150), rectPart(0, 100, 50, 150)});
-    TileIteratorByParts z0Iter(z0, cg::geo::projectedParts(world));
+    TileIteratorByParts z0Iter(z0, partsOf(world));
     EXPECT_EQ(z0Iter.tilesTotal(), 1);
     EXPECT_EQ(collectAll(z0Iter), (std::vector<PointI>{{0, 0}}));
 }
@@ -295,13 +305,13 @@ TEST(TileIteratorByParts, StartPointAndBudgetContinueTheSameWalkAndTheSplitCover
     auto factory = makeSetFactory();
     const ProjectionPtr projection = atZoom(factory, kProjEpsgGoogle, 4);
     const auto area = multiOf({rectPart(3584, 300, 4096, 900), rectPart(0, 300, 512, 900)});
-    TileIteratorByParts all(projection, cg::geo::projectedParts(area));
+    TileIteratorByParts all(projection, partsOf(area));
     const std::vector<PointI> full = collectAll(all);
     ASSERT_EQ(full.size(), 12u); // 2 + 2 columns, rows 1..3 (y 300..900 is 256..1024: rows 1, 2, 3)
-    TileIteratorByParts from(projection, cg::geo::projectedParts(area), 5, full[4]);
+    TileIteratorByParts from(projection, partsOf(area), 5, full[4]);
     EXPECT_EQ(collectAll(from), (std::vector<PointI>(full.begin() + 4, full.begin() + 9)));
 
-    TileIteratorByParts split(projection, cg::geo::projectedParts(area));
+    TileIteratorByParts split(projection, partsOf(area));
     const cg::geo::PolygonSplit parts = cg::geo::splitByIterator(split, 3, 12);
     ASSERT_EQ(parts.tilesCount.size(), 3u);
     EXPECT_EQ(parts.tilesCount, (std::vector<qint64>{4, 4, 4}));

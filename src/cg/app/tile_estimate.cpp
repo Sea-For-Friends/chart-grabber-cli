@@ -35,6 +35,12 @@ struct Sample {
 
 qint64 legacyTileCount(const geo::ProjectionPtr& projection, const geo::IGeometryLonLatPolygon& area,
                        const AppContext& app) {
+    if (const auto* across = dynamic_cast<const geo::GeometryLonLatCrossingPolygon*>(&area)) {
+        // One rule per part: a part the projection left nothing of still takes its tile.
+        return geo::TileIteratorDataProvider(projection, nullptr, 1,
+                                             geo::crossingParts(projection, *app.projectedFactory(), *across))
+            .tilesTotal();
+    }
     std::vector<geo::DoublePoint> scratch;
     const auto projected = app.projectedFactory()->createPolygonByLonLatPolygon(*projection, area, scratch);
     // A null projected polygon is an empty area: no tiles (legacy would crash in the count).
@@ -63,8 +69,17 @@ estimateTiles(const maptype::IMapType& map, const geo::IGeometryLonLatPolygon& a
         ZoomEstimate estimate;
         estimate.zoom = zoom;
         estimate.tiles = legacyTileCount(projection, area, app);
-        const auto bbox = region::boundingBoxTileCount(zoom, map, &area, *app.projectedFactory());
-        estimate.bboxTiles = bbox ? bbox->tilesCount : 0;
+        if (const auto* across = dynamic_cast<const geo::GeometryLonLatCrossingPolygon*>(&area)) {
+            // an area cut at 180: the rectangles of the parts, not the rectangle round the whole world
+            for (std::size_t i = 0; i < across->count(); ++i) {
+                const auto part =
+                    region::boundingBoxTileCount(zoom, map, across->item(i).get(), *app.projectedFactory());
+                estimate.bboxTiles += part ? part->tilesCount : 0;
+            }
+        } else {
+            const auto bbox = region::boundingBoxTileCount(zoom, map, &area, *app.projectedFactory());
+            estimate.bboxTiles = bbox ? bbox->tilesCount : 0;
+        }
 
         Sample sample;
         if (estimate.tiles > 0 && !assumeEmptyCache) { // No storage call, nothing counted as present

@@ -5,6 +5,7 @@
 // New code (no legacy unit). See job_area.h.
 #include "cg/app/job_area.h"
 
+#include "cg/app/area_cut.h"
 #include "cg/app/gpx_route_reader.h"
 #include "cg/core/config_provider_ini.h"
 #include "cg/geo/config_provider_helpers.h"
@@ -14,6 +15,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
+#include <ranges>
+#include <set>
 #include <vector>
 
 namespace cg::app {
@@ -21,13 +25,95 @@ namespace cg::app {
 namespace {
 
 constexpr double kMaxLat = 85.0511;
+constexpr double kSwappedWidth =
+    270.0; // a box from west across 180 to east wider than this is likely swapped
+constexpr double kClamp =
+    179.9999999; // a corridor point this close to +-180 was clamped by the corridor code
 
 std::unexpected<CliError> refuse(const QString& text) {
     return std::unexpected(CliError{3, text});
 }
 
-std::expected<std::shared_ptr<const geo::IGeometryLonLatPolygon>, CliError>
-rectangleArea(const Job& job, const geo::GeometryLonLatFactory& factory) {
+using Polygon = std::shared_ptr<const geo::IGeometryLonLatPolygon>;
+using Points = std::vector<geo::LonLat>;
+
+// One ring of an area in one world (between -180 and 180), with the holes that lie in it.
+struct Piece {
+    int world = 0;
+    Points outer;
+    std::vector<Points> holes;
+};
+
+// The pieces become one polygon; with `across` a multi-polygon is the marked area of parts cut at 180.
+Polygon assemble(const geo::GeometryLonLatFactory& factory, const std::vector<Piece>& pieces, bool across) {
+    auto builder = factory.makePolygonBuilder();
+    for (const Piece& piece : pieces) {
+        builder.addOuter(std::make_shared<const Points>(piece.outer));
+        for (const Points& hole : piece.holes) {
+            builder.addHole(std::make_shared<const Points>(hole));
+        }
+    }
+    const auto polygon =
+        std::dynamic_pointer_cast<const geo::IGeometryLonLatPolygon>(builder.makeStaticAndClear());
+    const auto multi = std::dynamic_pointer_cast<const geo::IGeometryLonLatMultiPolygon>(polygon);
+    if (across && multi) {
+        return std::make_shared<const geo::GeometryLonLatCrossingPolygon>(multi);
+    }
+    return polygon;
+}
+
+bool containsPoint(const Points& ring, geo::LonLat p) { // even-odd, in lon/lat
+    bool in = false;
+    for (std::size_t i = 0, j = ring.size() - 1; i < ring.size(); j = i++) {
+        if ((ring[i].lat > p.lat) != (ring[j].lat > p.lat) &&
+            p.lon < (ring[j].lon - ring[i].lon) * (p.lat - ring[i].lat) / (ring[j].lat - ring[i].lat) +
+                        ring[i].lon) {
+            in = !in;
+        }
+    }
+    return in;
+}
+
+// A ring with continuous longitudes (and its holes in the same frame) cut into its worlds.
+std::vector<Piece> cutPolygon(const Points& outer, const std::vector<Points>& holes,
+                              const geo::IProjection& projection) {
+    std::vector<Piece> pieces;
+    for (WorldRings& world : cutIntoWorlds(outer, projection)) {
+        for (Points& ring : world.rings) {
+            pieces.push_back(Piece{world.world, std::move(ring), {}});
+        }
+    }
+    for (const Points& hole : holes) {
+        for (WorldRings& world : cutIntoWorlds(hole, projection)) {
+            for (Points& ring : world.rings) {
+                Piece* home = nullptr;
+                for (Piece& piece : pieces) {
+                    if (piece.world == world.world && (!home || containsPoint(piece.outer, ring.front()))) {
+                        home = &piece;
+                        if (containsPoint(piece.outer, ring.front())) {
+                            break;
+                        }
+                    }
+                }
+                if (home) {
+                    home->holes.push_back(std::move(ring));
+                }
+            }
+        }
+    }
+    return pieces;
+}
+
+std::size_t worldsOf(const std::vector<Piece>& pieces) {
+    std::set<int> worlds;
+    for (const Piece& piece : pieces) {
+        worlds.insert(piece.world);
+    }
+    return worlds.size();
+}
+
+std::expected<Polygon, CliError> rectangleArea(const Job& job, const geo::GeometryLonLatFactory& factory,
+                                               const std::function<void(const QString&)>& warn) {
     const geo::LonLatRect& box = job.bbox; // left = west, top = north, right = east, bottom = south
     const struct {
         double value;
@@ -45,15 +131,50 @@ rectangleArea(const Job& job, const geo::GeometryLonLatFactory& factory) {
                               .arg(check.limit));
         }
     }
-    if (!(box.left < box.right) || !(box.bottom < box.top)) {
-        return refuse(QStringLiteral("bounding box: west must be below east and south below north (an area "
-                                     "across the 180° meridian is not supported)"));
+    if (!(box.bottom < box.top)) {
+        return refuse(QStringLiteral("bounding box: south must be below north"));
     }
-    return factory.createPolygonByRect(box);
+    if (box.left < box.right) {
+        return factory.createPolygonByRect(box);
+    }
+    // West above east (or the same meridian written as 180 and -180): from west to 180 and from -180 to east.
+    // A part of no width is not made; 179,..,-180 is the box from 179 to 180.
+    const bool westPart = box.left < 180.0;
+    const bool eastPart = box.right > -180.0;
+    if (box.left == box.right || (!westPart && !eastPart)) {
+        return refuse(
+            QStringLiteral("bounding box: west and east are the same longitude, the box has no width"));
+    }
+    const double width = 360.0 - (box.left - box.right);
+    if (width > kSwappedWidth) {
+        return refuse(QStringLiteral("bounding box: west %1 is above east %2, which makes an area %3° wide "
+                                     "across the 180° meridian; are west and east swapped?")
+                          .arg(box.left)
+                          .arg(box.right)
+                          .arg(width));
+    }
+    warn(QStringLiteral("bounding box: west is above east; the area goes across the 180° meridian and is %1° "
+                        "wide")
+             .arg(width));
+    auto builder = factory.makePolygonBuilder();
+    if (westPart) {
+        builder.addPolygon(*factory.createPolygonByRect({box.left, box.top, 180.0, box.bottom}));
+    }
+    if (eastPart) {
+        builder.addPolygon(*factory.createPolygonByRect({-180.0, box.top, box.right, box.bottom}));
+    }
+    const auto polygon =
+        std::dynamic_pointer_cast<const geo::IGeometryLonLatPolygon>(builder.makeStaticAndClear());
+    const auto multi = std::dynamic_pointer_cast<const geo::IGeometryLonLatMultiPolygon>(polygon);
+    if (multi) {
+        return std::make_shared<const geo::GeometryLonLatCrossingPolygon>(multi);
+    }
+    return polygon;
 }
 
-std::expected<std::shared_ptr<const geo::IGeometryLonLatPolygon>, CliError>
-polygonFileArea(const Job& job, const geo::GeometryLonLatFactory& factory) {
+std::expected<Polygon, CliError> polygonFileArea(const Job& job, const geo::GeometryLonLatFactory& factory,
+                                                 const geo::IProjection& projection,
+                                                 const std::function<void(const QString&)>& warn) {
     auto ini = core::ConfigProviderIni::open(job.polygonFile);
     if (!ini) {
         return refuse(ini.error().what());
@@ -66,12 +187,117 @@ polygonFileArea(const Job& job, const geo::GeometryLonLatFactory& factory) {
     if (!polygon) { // readPolygon gives null when no first point is found
         return refuse(QStringLiteral("no polygon in %1").arg(job.polygonFile));
     }
-    return polygon;
+    std::vector<std::shared_ptr<const geo::IGeometryLonLatSinglePolygon>> singles;
+    if (const auto multi = std::dynamic_pointer_cast<const geo::IGeometryLonLatMultiPolygon>(polygon)) {
+        for (std::size_t i = 0; i < multi->count(); ++i) {
+            singles.push_back(multi->item(i));
+        }
+    } else if (const auto single =
+                   std::dynamic_pointer_cast<const geo::IGeometryLonLatSinglePolygon>(polygon)) {
+        singles.push_back(single);
+    } else {
+        return polygon;
+    }
+    const auto beyond = [](const geo::IGeometryLonLatSinglePolygon& single) {
+        const auto points = single.outerBorder()->points();
+        return std::ranges::any_of(points, [](const geo::LonLat& p) { return std::abs(p.lon) > 180.0; });
+    };
+    if (!std::ranges::any_of(singles, [&](const auto& single) { return beyond(*single); })) {
+        return polygon; // nothing to read in a new way: the file as it was
+    }
+    // A longitude beyond +-180 is the same place round the world: the ring is cut at the meridian, the holes
+    // follow it. Holes are moved by whole turns into the frame of their outer ring.
+    std::vector<Piece> pieces;
+    bool across = false;
+    for (const auto& single : singles) {
+        const auto outerPoints = single->outerBorder()->points();
+        const Points outer(outerPoints.begin(), outerPoints.end());
+        if (!beyond(*single)) {
+            Piece piece{0, outer, {}};
+            for (std::size_t h = 0; h < single->holeCount(); ++h) {
+                const auto hole = single->holeBorder(h)->points();
+                piece.holes.emplace_back(hole.begin(), hole.end());
+            }
+            pieces.push_back(std::move(piece));
+            continue;
+        }
+        warn(QStringLiteral(
+                 "%1: a ring has longitudes beyond 180°; it is wrapped round the world and read as an "
+                 "area across the 180° meridian")
+                 .arg(job.polygonFile));
+        const auto middle = [](const Points& ring) {
+            const auto [low, high] =
+                std::ranges::minmax(ring | std::views::transform([](const geo::LonLat& p) { return p.lon; }));
+            return (low + high) / 2;
+        };
+        std::vector<Points> holes;
+        for (std::size_t h = 0; h < single->holeCount(); ++h) {
+            const auto hole = single->holeBorder(h)->points();
+            Points moved(hole.begin(), hole.end());
+            const double turns = std::round((middle(outer) - middle(moved)) / 360.0) * 360.0;
+            for (geo::LonLat& p : moved) {
+                p.lon += turns;
+            }
+            holes.push_back(std::move(moved));
+        }
+        std::vector<Piece> cut = cutPolygon(outer, holes, projection);
+        across = across || worldsOf(cut) > 1;
+        pieces.insert(pieces.end(), std::make_move_iterator(cut.begin()), std::make_move_iterator(cut.end()));
+    }
+    if (pieces.empty()) {
+        return refuse(QStringLiteral("no polygon in %1").arg(job.polygonFile));
+    }
+    return assemble(factory, pieces, across);
 }
 
-std::expected<std::shared_ptr<const geo::IGeometryLonLatPolygon>, CliError>
-routeArea(const Job& job, const geo::GeometryLonLatFactory& factory, const geo::IProjection& projection,
-          const std::function<void(const QString&)>& warn) {
+// The corridor of one part of a route in its own frame: the longitudes are made continuous, turned so that
+// the middle of the span is at 0, run through the ported corridor code, turned back and cut at the meridian.
+std::expected<std::vector<Piece>, CliError> corridorPieces(const Points& part, double widthNm,
+                                                           const geo::IProjection& projection,
+                                                           const geo::GeometryLonLatFactory& factory,
+                                                           const QString& file) {
+    const std::vector<double> lons = unwrapLongitudes(part);
+    const auto [low, high] = std::ranges::minmax(lons);
+    const double middle = (low + high) / 2;
+    Points turned;
+    for (std::size_t i = 0; i < part.size(); ++i) {
+        turned.push_back({lons[i] - middle, part[i].lat});
+    }
+    const auto line =
+        std::dynamic_pointer_cast<const geo::IGeometryLonLatLine>(factory.createLine(turned, nullptr));
+    const auto corridor = line ? corridorByLine(*line, widthNm, projection, factory) : nullptr;
+    std::vector<Points> rings;
+    if (const auto multi = std::dynamic_pointer_cast<const geo::IGeometryLonLatMultiPolygon>(corridor)) {
+        for (std::size_t i = 0; i < multi->count(); ++i) {
+            const auto points = multi->item(i)->outerBorder()->points();
+            rings.emplace_back(points.begin(), points.end());
+        }
+    } else if (const auto single =
+                   std::dynamic_pointer_cast<const geo::IGeometryLonLatSinglePolygon>(corridor)) {
+        const auto points = single->outerBorder()->points();
+        rings.emplace_back(points.begin(), points.end());
+    }
+    std::vector<Piece> pieces;
+    for (Points& ring : rings) {
+        for (geo::LonLat& p : ring) {
+            if (std::abs(p.lon) >= kClamp) { // the corridor code clamped a corner at the edge of the world
+                return refuse(
+                    QStringLiteral("the route in %1 spans %2° of longitude and with its corridor it "
+                                   "reaches round the whole world; split the route into shorter ones")
+                        .arg(file)
+                        .arg(high - low));
+            }
+            p.lon += middle;
+        }
+        std::vector<Piece> cut = cutPolygon(ring, {}, projection);
+        pieces.insert(pieces.end(), std::make_move_iterator(cut.begin()), std::make_move_iterator(cut.end()));
+    }
+    return pieces;
+}
+
+std::expected<Polygon, CliError> routeArea(const Job& job, const geo::GeometryLonLatFactory& factory,
+                                           const geo::IProjection& projection,
+                                           const std::function<void(const QString&)>& warn) {
     QFile file(job.routeFile);
     if (!file.open(QIODevice::ReadOnly)) {
         return refuse(QStringLiteral("%1: %2").arg(job.routeFile, file.errorString()));
@@ -111,28 +337,15 @@ routeArea(const Job& job, const geo::GeometryLonLatFactory& factory, const geo::
         return refuse(QStringLiteral("no route or track in %1").arg(job.routeFile));
     }
     std::size_t total = 0;
-    double west = 0;
-    double east = 0;
+    bool longStep = false;
     for (const auto& part : route->parts) {
-        for (const geo::LonLat& point : part) {
-            west = total == 0 ? point.lon : std::min(west, point.lon);
-            east = total == 0 ? point.lon : std::max(east, point.lon);
-            ++total;
+        total += part.size();
+        for (std::size_t i = 1; i < part.size(); ++i) {
+            longStep = longStep || std::abs(part[i].lon - part[i - 1].lon) > 180.0;
         }
     }
     if (total < 2) {
         return refuse(QStringLiteral("the route in %1 has fewer than two points").arg(job.routeFile));
-    }
-    if (east - west > 180.0) {
-        return refuse(QStringLiteral("the route in %1 spans more than 180° of longitude (an area across the "
-                                     "180° meridian is not supported)")
-                          .arg(job.routeFile));
-    }
-    if (route->parts.size() > 1) {
-        warn(QStringLiteral(
-                 "the route has %1 parts; a resumed session covers the first part only (legacy .sls "
-                 "format)")
-                 .arg(route->parts.size()));
     }
     const auto line = std::dynamic_pointer_cast<const geo::IGeometryLonLatLine>(route->toLine(factory));
     if (!line) {
@@ -142,7 +355,42 @@ routeArea(const Job& job, const geo::GeometryLonLatFactory& factory, const geo::
     if (!polygon) {
         return refuse(QStringLiteral("no polygon from the route in %1").arg(job.routeFile));
     }
-    return polygon;
+    // The ported corridor code clamps a corner at +-180. Only a route with a step over 180 degrees or a
+    // corridor that reaches the edge is made again part by part; every other route keeps the result as it is.
+    const auto reachesEdge = [&] {
+        const auto outerReaches = [](const geo::IGeometryLonLatSinglePolygon& single) {
+            return std::ranges::any_of(single.outerBorder()->points(),
+                                       [](const geo::LonLat& p) { return std::abs(p.lon) >= kClamp; });
+        };
+        if (const auto multi = std::dynamic_pointer_cast<const geo::IGeometryLonLatMultiPolygon>(polygon)) {
+            for (std::size_t i = 0; i < multi->count(); ++i) {
+                if (outerReaches(*multi->item(i))) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        const auto single = std::dynamic_pointer_cast<const geo::IGeometryLonLatSinglePolygon>(polygon);
+        return single && outerReaches(*single);
+    };
+    if (!longStep && !reachesEdge()) {
+        return polygon;
+    }
+    std::vector<Piece> pieces;
+    bool across = false;
+    for (const Points& part : route->parts) {
+        auto made = corridorPieces(part, job.corridorNm, projection, factory, job.routeFile);
+        if (!made) {
+            return std::unexpected(made.error());
+        }
+        across = across || worldsOf(*made) > 1;
+        pieces.insert(pieces.end(), std::make_move_iterator(made->begin()),
+                      std::make_move_iterator(made->end()));
+    }
+    if (pieces.empty()) {
+        return refuse(QStringLiteral("no polygon from the route in %1").arg(job.routeFile));
+    }
+    return assemble(factory, pieces, across);
 }
 
 } // namespace
@@ -152,9 +400,9 @@ buildArea(const Job& job, const geo::GeometryLonLatFactory& factory,
           const geo::IProjection& corridorProjection, const std::function<void(const QString&)>& warn) {
     switch (job.areaKind) {
     case AreaKind::BBox:
-        return rectangleArea(job, factory);
+        return rectangleArea(job, factory, warn);
     case AreaKind::PolygonFile:
-        return polygonFileArea(job, factory);
+        return polygonFileArea(job, factory, corridorProjection, warn);
     case AreaKind::Route:
         return routeArea(job, factory, corridorProjection, warn);
     case AreaKind::None:

@@ -5,6 +5,8 @@
 #include "cg/region/download_task_provider.h"
 
 #include "cg/geo/geometry_factory.h"
+#include "cg/geo/geometry_lonlat.h"
+#include "cg/geo/tile_count.h"
 
 #include <optional>
 #include <stdexcept>
@@ -40,8 +42,10 @@ void DownloadTaskProvider::prepareDataProviders() {
         const geo::ProjectionPtr projection = mapType_->projectionSet()->zoom(zoom);
         std::vector<geo::DoublePoint> scratch;
         auto projected = projectedFactory_->createPolygonByLonLatPolygon(*projection, *polygon_, scratch);
+        const auto crossing = std::dynamic_pointer_cast<const geo::GeometryLonLatCrossingPolygon>(polygon_);
         dataProviders_.emplace_back(projection, std::move(projected), partsCount_,
-                                    geo::isCrossingArea(*polygon_));
+                                    crossing ? geo::crossingParts(projection, *projectedFactory_, *crossing)
+                                             : std::vector<geo::TilePart>{});
     }
 
     prepared_ = true;

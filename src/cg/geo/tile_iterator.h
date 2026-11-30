@@ -144,11 +144,18 @@ private:
 // bounds. The tiles of all parts are walked column-major ascending, each once (the parts share the z0 tile),
 // only through the columns and rows of a part. tilesTotal() is the number of tiles this walk yields, so the
 // count and the walk agree at every zoom. Budget and start point behave as in TileIteratorByPolygon.
+// One part of such an area in a projection. The polygon is null when the projection left nothing of it (a
+// part smaller than a pixel at a low zoom); its bounds then give the tile. A part under two pixels thin is
+// taken by its bounds in the same way.
+struct TilePart {
+    std::shared_ptr<const IGeometryProjectedSinglePolygon> polygon;
+    DoubleRect bounds;
+};
+
 class TileIteratorByParts final : public ITileIterator {
 public:
-    TileIteratorByParts(ProjectionPtr projection,
-                        std::vector<std::shared_ptr<const IGeometryProjectedSinglePolygon>> parts,
-                        qint64 tilesToProcess = -1, std::optional<PointI> startPoint = std::nullopt);
+    TileIteratorByParts(ProjectionPtr projection, std::vector<TilePart> parts, qint64 tilesToProcess = -1,
+                        std::optional<PointI> startPoint = std::nullopt);
 
     [[nodiscard]] bool next(PointI& tile) override;
     void reset() override;
@@ -165,6 +172,7 @@ private:
     [[nodiscard]] bool hit(int x, int y) const;
 
     ProjectionPtr projection_;
+    std::vector<TilePart> given_;
     std::vector<Part> parts_;
     TileRect rect_;
     PointI startPoint_;

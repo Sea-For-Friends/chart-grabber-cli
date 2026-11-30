@@ -12,7 +12,10 @@
 #include "cg/core/ini_file.h"
 #include "cg/geo/config_provider_helpers.h"
 #include "cg/geo/datum.h"
+#include "cg/geo/geometry_factory.h"
+#include "cg/geo/geometry_lonlat.h"
 #include "cg/geo/projection_set.h"
+#include "cg/geo/tile_count.h"
 
 #include <QDir>
 #include <QFile>
@@ -23,6 +26,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
+#include <utility>
 #include <vector>
 
 using cg::app::AreaKind;
@@ -140,20 +145,21 @@ TEST(JobArea, RectangleAcceptsTheLimitsThemselves) {
     EXPECT_EQ((*area)->bounds().top, 85.0511);
 }
 
-TEST(JobArea, RectangleRefusesWestNotBelowEastAndSouthNotBelowNorth) {
-    const QString text =
-        QStringLiteral("bounding box: west must be below east and south below north (an area "
-                       "across the 180° meridian is not supported)");
+TEST(JobArea, RectangleRefusesAnEmptyBoxAndASouthNotBelowNorthEachWithItsOwnText) {
     struct Case {
         double w, s, e, n;
+        const char* text;
     };
-    // West equal to east, west above east, south equal to north, south above north: each alone.
-    for (const Case c : {Case{10, 1, 10, 2}, Case{20, 1, 10, 2}, Case{1, 5, 2, 5}, Case{1, 6, 2, 5}}) {
+    const char* const noHeight = "bounding box: south must be below north";
+    const char* const noWidth = "bounding box: west and east are the same longitude, the box has no width";
+    // South equal to north and above it; west equal to east; 180 and -180 are one meridian.
+    for (const Case c : {Case{1, 5, 2, 5, noHeight}, Case{1, 6, 2, 5, noHeight}, Case{10, 1, 10, 2, noWidth},
+                         Case{180, 1, -180, 2, noWidth}, Case{-180, 1, -180, 2, noWidth}}) {
         Rig rig;
         const auto area = rig.build(bboxJob(c.w, c.s, c.e, c.n));
         ASSERT_FALSE(area.has_value()) << c.w << " " << c.s << " " << c.e << " " << c.n;
         EXPECT_EQ(area.error().exitCode, 3);
-        EXPECT_EQ(area.error().message, text);
+        EXPECT_EQ(area.error().message, QString::fromUtf8(c.text));
     }
 }
 
@@ -322,7 +328,7 @@ TEST(JobArea, ThreeLegRouteGivesOneSinglePolygonContainingEveryRoutePoint) {
     EXPECT_TRUE(rig.warnings.isEmpty());
 }
 
-TEST(JobArea, TrackWithTwoSegmentsGivesATwoPartPolygonAndTheWarning) {
+TEST(JobArea, TrackWithTwoSegmentsGivesATwoPartPolygonAndNoWarning) {
     Rig rig;
     QTemporaryDir dir;
     const QString file = writeFile(
@@ -335,9 +341,8 @@ TEST(JobArea, TrackWithTwoSegmentsGivesATwoPartPolygonAndTheWarning) {
     const auto multi = std::dynamic_pointer_cast<const IGeometryLonLatMultiPolygon>(*area);
     ASSERT_TRUE(multi != nullptr);
     EXPECT_EQ(multi->count(), 2u);
-    EXPECT_EQ(rig.warnings, (QStringList{QStringLiteral(
-                                "the route has 2 parts; a resumed session covers the first part only "
-                                "(legacy .sls format)")}));
+    EXPECT_TRUE(rig.warnings.isEmpty());
+    EXPECT_FALSE(cg::geo::isCrossingArea(**area)); // two parts far from 180: the legacy polygon
 }
 
 // ---- Route choice ---------------------------------------------------------------------
@@ -498,19 +503,325 @@ TEST(JobArea, RouteWithFewerThanTwoPointsIsRefused) {
     }
 }
 
-TEST(JobArea, RouteSpanningMoreThan180DegreesIsRefusedButExactly180Passes) {
+TEST(JobArea, RouteWiderThan180DegreesWithoutAStepOver180IsAnAreaOfItsOwn) {
     Rig rig;
     QTemporaryDir dir;
     const QString exact =
         writeFile(dir, QStringLiteral("a.gpx"), gpx(route("r", {{-90, 10}, {0, 10}, {90, 10}})));
     EXPECT_TRUE(rig.build(routeJob(exact)).has_value());
-    const QString over =
-        writeFile(dir, QStringLiteral("b.gpx"), gpx(route("r", {{-90.5, 10}, {0, 10}, {90, 10}})));
-    const auto area = rig.build(routeJob(over));
+    // 100, 0, -85 spans 185 degrees but does not cross 180: taken as it is, with no marker.
+    const QString wide =
+        writeFile(dir, QStringLiteral("b.gpx"), gpx(route("r", {{100, 10}, {0, 10}, {-85, 10}})));
+    const auto area = rig.build(routeJob(wide));
+    ASSERT_TRUE(area.has_value());
+    EXPECT_FALSE(cg::geo::isCrossingArea(**area));
+    EXPECT_NEAR((*area)->bounds().left, -85, 0.1);
+    EXPECT_NEAR((*area)->bounds().right, 100, 0.1);
+    EXPECT_TRUE(rig.warnings.isEmpty());
+}
+
+// ---- Areas across the 180 degree meridian
+// -----------------------------------------------------------------------
+
+namespace {
+
+using Tiles = std::set<std::pair<int, int>>;
+
+// The tiles of an area at one zoom through the factory the downloads use; also checks count = walk.
+Tiles tilesOf(Rig& rig, const std::shared_ptr<const cg::geo::IGeometryLonLatPolygon>& area, quint8 zoom,
+              qint64* counted = nullptr) {
+    const cg::geo::TileIteratorFactory factory(std::make_shared<const cg::geo::GeometryProjectedFactory>());
+    auto iterator = factory.makeTileIterator(rig.set->zoom(zoom), area);
+    Tiles tiles;
+    cg::geo::PointI tile;
+    qint64 walked = 0;
+    while (iterator->next(tile)) {
+        EXPECT_TRUE(tiles.insert({tile.x(), tile.y()}).second) << "a tile twice";
+        ++walked;
+    }
+    if (counted) {
+        *counted = iterator->tilesTotal();
+        EXPECT_EQ(*counted, walked) << "zoom " << static_cast<int>(zoom);
+    }
+    return tiles;
+}
+
+std::vector<cg::geo::LonLatRect>
+partBounds(const std::shared_ptr<const cg::geo::IGeometryLonLatPolygon>& area) {
+    std::vector<cg::geo::LonLatRect> out;
+    if (const auto multi = std::dynamic_pointer_cast<const IGeometryLonLatMultiPolygon>(area)) {
+        for (std::size_t i = 0; i < multi->count(); ++i) {
+            out.push_back(multi->item(i)->bounds());
+        }
+    }
+    return out;
+}
+
+QString oneRouteFile(const QTemporaryDir& dir, const std::vector<LonLat>& pts) {
+    return writeFile(dir, QStringLiteral("r.gpx"), gpx(route("r", pts)));
+}
+
+} // namespace
+
+TEST(JobAreaAcross180, BboxWithWestAboveEastIsTwoPartsAndOneLineNamesTheWidth) {
+    Rig rig;
+    const auto area = rig.build(bboxJob(179, -18, -178, -17));
+    ASSERT_TRUE(area.has_value());
+    EXPECT_TRUE(cg::geo::isCrossingArea(**area));
+    const auto parts = partBounds(*area);
+    ASSERT_EQ(parts.size(), 2u);
+    EXPECT_EQ(parts[0], (cg::geo::LonLatRect{179, -17, 180, -18}));
+    EXPECT_EQ(parts[1], (cg::geo::LonLatRect{-180, -17, -178, -18}));
+    EXPECT_EQ(rig.warnings,
+              (QStringList{QStringLiteral("bounding box: west is above east; the area goes across the 180° "
+                                          "meridian and is 3° wide")}));
+}
+
+TEST(JobAreaAcross180, BboxCornersOn180AndMinus180MakeNoPartOfNoWidth) {
+    struct Case {
+        double w, e;
+        cg::geo::LonLatRect box;
+    };
+    // 179 to -180 is the box 179..180; 180 to -179 is -180..-179: one rectangle each, no marker.
+    for (const Case c : {Case{179, -180, {179, -17, 180, -18}}, Case{180, -179, {-180, -17, -179, -18}}}) {
+        Rig rig;
+        const auto area = rig.build(bboxJob(c.w, -18, c.e, -17));
+        ASSERT_TRUE(area.has_value()) << c.w << " " << c.e;
+        EXPECT_FALSE(cg::geo::isCrossingArea(**area));
+        EXPECT_EQ((*area)->bounds(), c.box);
+    }
+}
+
+TEST(JobAreaAcross180, BboxOver270DegreesAskIfWestAndEastAreSwapped) {
+    Rig rig;
+    const auto area = rig.build(bboxJob(24.9, 59.3, 24.5, 59.5));
     ASSERT_FALSE(area.has_value());
     EXPECT_EQ(area.error().exitCode, 3);
-    EXPECT_EQ(area.error().message,
-              QStringLiteral("the route in %1 spans more than 180° of longitude (an area across the 180° "
-                             "meridian is not supported)")
-                  .arg(over));
+    EXPECT_EQ(
+        area.error().message,
+        QStringLiteral("bounding box: west 24.9 is above east 24.5, which makes an area 359.6° wide across "
+                       "the 180° meridian; are west and east swapped?"));
+    Rig exact; // 270 is still allowed
+    EXPECT_TRUE(exact.build(bboxJob(135, 0, -135, 10)).has_value());
+}
+
+TEST(JobAreaAcross180, CrossingBoxIsTheUnionOfItsTwoHalvesTileByTileAtEveryZoom) {
+    struct Case {
+        double w, e;
+    };
+    // The inner edge of a part on a tile border at z6 (-135, -90, -157.5).
+    for (const Case c : {Case{160, -135}, Case{170, -90}, Case{160, -157.5}}) {
+        Rig rig;
+        const auto across = rig.build(bboxJob(c.w, -18, c.e, -17));
+        const auto west = rig.build(bboxJob(c.w, -18, 180, -17));
+        const auto east = rig.build(bboxJob(-180, -18, c.e, -17));
+        ASSERT_TRUE(across.has_value() && west.has_value() && east.has_value());
+        for (quint8 zoom = 0; zoom <= 10; ++zoom) {
+            qint64 counted = 0;
+            const Tiles got = tilesOf(rig, *across, zoom, &counted);
+            Tiles expected = tilesOf(rig, *west, zoom);
+            expected.merge(Tiles(tilesOf(rig, *east, zoom)));
+            EXPECT_EQ(got, expected) << c.w << " " << c.e << " zoom " << static_cast<int>(zoom);
+            EXPECT_EQ(counted, static_cast<qint64>(expected.size()));
+        }
+    }
+}
+
+TEST(JobAreaAcross180, APartBelowOnePixelStillGivesItsTileAtEveryZoom) {
+    // 179.999999 to 180 is a thousandth of a pixel wide at zoom 10. A half-run alone drops it (the projected
+    // rectangle is empty); in the crossing area it takes the tile it lies in, the last column of the world.
+    Rig rig;
+    const auto across = rig.build(bboxJob(179.999999, -18, -170, -17));
+    const auto east = rig.build(bboxJob(-180, -18, -170, -17));
+    ASSERT_TRUE(across.has_value() && east.has_value());
+    for (quint8 zoom = 1; zoom <= 10; ++zoom) {
+        qint64 counted = 0;
+        const Tiles got = tilesOf(rig, *across, zoom, &counted);
+        const Tiles eastOnly = tilesOf(rig, *east, zoom);
+        const int last = (1 << zoom) - 1;
+        Tiles extra;
+        std::ranges::set_difference(got, eastOnly, std::inserter(extra, extra.end()));
+        ASSERT_FALSE(extra.empty()) << static_cast<int>(zoom);
+        for (const auto& tile : extra) {
+            EXPECT_EQ(tile.first, last) << static_cast<int>(zoom);
+        }
+        EXPECT_TRUE(std::ranges::includes(got, eastOnly));
+        EXPECT_EQ(counted, static_cast<qint64>(got.size()));
+    }
+}
+
+TEST(JobAreaAcross180, RouteWithAStepOver180GoesTheShortWayAndTheCorridorIsNotCutAtTheSeam) {
+    Rig rig;
+    QTemporaryDir dir;
+    const auto area = rig.build(routeJob(oneRouteFile(dir, {{179, -18}, {-179, -17}}), {}, 6.0));
+    ASSERT_TRUE(area.has_value());
+    EXPECT_TRUE(cg::geo::isCrossingArea(**area));
+    const auto parts = partBounds(*area);
+    ASSERT_EQ(parts.size(), 2u);
+    EXPECT_EQ(parts[0].right, 180.0);
+    EXPECT_EQ(parts[1].left, -180.0);
+    EXPECT_LT(parts[0].left, 179.0);
+    EXPECT_GT(parts[1].right, -179.0);
+    // A tile of every zoom in both halves; nothing on the long way round.
+    for (quint8 zoom : {0, 3, 8}) {
+        const Tiles tiles = tilesOf(rig, *area, zoom);
+        ASSERT_FALSE(tiles.empty());
+        if (zoom == 8) {
+            EXPECT_LT(tiles.size(), 40u);
+        }
+    }
+}
+
+TEST(JobAreaAcross180, CorridorNearTheSeamWithoutAStepIsNotCutAt180) {
+    Rig rig;
+    QTemporaryDir dir;
+    // 179.95 along the meridian, 20 nm wide: the corridor reaches over 180.
+    const auto area = rig.build(routeJob(oneRouteFile(dir, {{179.95, -18}, {179.95, -17}}), {}, 20.0));
+    ASSERT_TRUE(area.has_value());
+    EXPECT_TRUE(cg::geo::isCrossingArea(**area));
+    const auto parts = partBounds(*area);
+    ASSERT_EQ(parts.size(), 2u);
+    EXPECT_EQ(parts[0].right, 180.0);
+    EXPECT_EQ(parts[1].left, -180.0);
+    EXPECT_GT(parts[1].right, -180.0);
+    // And the other side, -179.95.
+    Rig other;
+    const auto west = other.build(routeJob(oneRouteFile(dir, {{-179.95, -18}, {-179.95, -17}}), {}, 20.0));
+    ASSERT_TRUE(west.has_value());
+    EXPECT_EQ(partBounds(*west).size(), 2u);
+}
+
+TEST(JobAreaAcross180, ARouteAwayFromTheSeamKeepsTheLegacyPolygonAsItWas) {
+    Rig rig;
+    QTemporaryDir dir;
+    const auto area = rig.build(routeJob(oneRouteFile(dir, {{10, 45}, {10.3, 45.1}, {10.5, 45.4}}), {}, 2.0));
+    ASSERT_TRUE(area.has_value());
+    EXPECT_FALSE(cg::geo::isCrossingArea(**area));
+    EXPECT_EQ(outerOf(*area).size(), 6u); // the ported corridor ring, not cut
+}
+
+TEST(JobAreaAcross180, AStepOfExactly180KeepsItsMeaningAndTheSameMeridianIsAZeroStep) {
+    Rig rig;
+    QTemporaryDir dir;
+    // 90 to -90 is a step of 180: through 0, as before.
+    const auto through = rig.build(routeJob(oneRouteFile(dir, {{90, 10}, {-90, 10}}), {}, 4.0));
+    ASSERT_TRUE(through.has_value());
+    EXPECT_FALSE(cg::geo::isCrossingArea(**through));
+    EXPECT_NEAR((*through)->bounds().left, -90, 0.1);
+    EXPECT_NEAR((*through)->bounds().right, 90, 0.1);
+    // 0, 180, -180, -170: the step 180 to -180 is zero; the route goes on east of 180 to -170.
+    Rig same;
+    const auto onward =
+        same.build(routeJob(oneRouteFile(dir, {{0, 10}, {180, 10}, {-180, 10}, {-170, 10}}), {}, 4.0));
+    ASSERT_TRUE(onward.has_value());
+    EXPECT_TRUE(cg::geo::isCrossingArea(**onward));
+    const auto parts = partBounds(*onward);
+    ASSERT_EQ(parts.size(), 2u);
+    EXPECT_NEAR(parts[0].left, 0, 0.1);
+    EXPECT_NEAR(parts[1].right, -170, 0.1);
+}
+
+TEST(JobAreaAcross180, TrackWithSegmentsOnBothSidesIsOneAreaOfAllItsParts) {
+    Rig rig;
+    QTemporaryDir dir;
+    const QString file = writeFile(
+        dir, QStringLiteral("t.gpx"),
+        gpx("<trk><name>T</name>"
+            "<trkseg><trkpt lat=\"-18\" lon=\"179\"/><trkpt lat=\"-18\" lon=\"180\"/></trkseg>"
+            "<trkseg><trkpt lat=\"-18\" lon=\"-180\"/><trkpt lat=\"-18\" lon=\"-179\"/></trkseg></trk>"));
+    const auto area = rig.build(routeJob(file, {}, 4.0));
+    ASSERT_TRUE(area.has_value());
+    EXPECT_TRUE(cg::geo::isCrossingArea(**area));
+    EXPECT_TRUE(rig.warnings.isEmpty());
+    const auto parts = partBounds(*area);
+    ASSERT_GE(parts.size(), 2u);
+    EXPECT_LT((*area)->bounds().left, -179.9);
+    EXPECT_GT((*area)->bounds().right, 179.9);
+}
+
+TEST(JobAreaAcross180, ARouteAroundTheWholeWorldIsRefusedWithItsOwnText) {
+    Rig rig;
+    QTemporaryDir dir;
+    const QString file = oneRouteFile(dir, {{0, 10}, {170, 10}, {-100, 10}, {-10.5, 10}});
+    const auto area = rig.build(routeJob(file, {}, 600.0));
+    ASSERT_FALSE(area.has_value());
+    EXPECT_EQ(area.error().exitCode, 3);
+    EXPECT_TRUE(area.error().message.contains(QStringLiteral("reaches round the whole world")))
+        << qPrintable(area.error().message);
+}
+
+TEST(JobAreaAcross180, ACrossingCorridorIsTheSameTilesAsTheSameShapeMovedBy90Degrees) {
+    // The oracle: Mercator is linear in longitude, so moving the route by -90 degrees moves every tile column
+    // by -2^z/4. A zigzag over the seam three times makes the ring cross it more than once.
+    const std::vector<LonLat> zigzag{{179.9, -18}, {-179.9, -17.9}, {179.9, -17.8}, {-179.9, -17.7}};
+    std::vector<LonLat> moved = zigzag;
+    for (LonLat& p : moved) {
+        p.lon -= 90;
+        if (p.lon < -180) {
+            p.lon += 360;
+        }
+    }
+    QTemporaryDir dir;
+    for (const double widthNm : {4.0, 12.0}) {
+        Rig crossing;
+        Rig plain;
+        const auto across = crossing.build(routeJob(oneRouteFile(dir, zigzag), {}, widthNm));
+        const auto away = plain.build(routeJob(oneRouteFile(dir, moved), {}, widthNm));
+        ASSERT_TRUE(across.has_value() && away.has_value());
+        EXPECT_TRUE(cg::geo::isCrossingArea(**across));
+        EXPECT_FALSE(cg::geo::isCrossingArea(**away));
+        for (const quint8 zoom : {2, 4, 7, 10}) {
+            const int columns = 1 << zoom;
+            Tiles shifted;
+            for (const auto& [x, y] : tilesOf(crossing, *across, zoom)) {
+                shifted.insert({((x - columns / 4) % columns + columns) % columns, y});
+            }
+            EXPECT_EQ(shifted, tilesOf(plain, *away, zoom))
+                << "width " << widthNm << " zoom " << static_cast<int>(zoom);
+        }
+    }
+}
+
+namespace {
+
+QString hlgOf(const QTemporaryDir& dir, const Pts& outer, const GeometryLonLatFactory& f) {
+    return writeHlg(dir, QStringLiteral("HIGHLIGHTING"), outer, f);
+}
+
+} // namespace
+
+TEST(JobAreaAcross180, HlgRingBeyond180IsWrappedAndOneWarningNamesIt) {
+    Rig rig;
+    QTemporaryDir dir;
+    // 179..181: cut at 180; 181..183: all beyond, the east side only.
+    const QString file = hlgOf(dir, {{179, -18}, {181, -18}, {181, -17}, {179, -17}}, rig.factory);
+    const auto area = rig.build(hlgJob(file));
+    ASSERT_TRUE(area.has_value());
+    EXPECT_TRUE(cg::geo::isCrossingArea(**area));
+    const auto parts = partBounds(*area);
+    ASSERT_EQ(parts.size(), 2u);
+    EXPECT_EQ(parts[0], (cg::geo::LonLatRect{179, -17, 180, -18}));
+    EXPECT_NEAR(parts[1].left, -180, 1e-9);
+    EXPECT_NEAR(parts[1].right, -179, 1e-9);
+    ASSERT_EQ(rig.warnings.size(), 1);
+    EXPECT_TRUE(rig.warnings[0].contains(QStringLiteral("beyond 180°")));
+
+    Rig beyond;
+    const QString all = hlgOf(dir, {{181, -18}, {183, -18}, {183, -17}, {181, -17}}, beyond.factory);
+    const auto east = beyond.build(hlgJob(all));
+    ASSERT_TRUE(east.has_value());
+    EXPECT_FALSE(cg::geo::isCrossingArea(**east));
+    EXPECT_NEAR((*east)->bounds().left, -179, 1e-9);
+    EXPECT_NEAR((*east)->bounds().right, -177, 1e-9);
+    EXPECT_EQ(beyond.warnings.size(), 1);
+}
+
+TEST(JobAreaAcross180, HlgTwoRingsWithinTheRangeAreLeftAlone) {
+    Rig rig;
+    QTemporaryDir dir;
+    const QString file = hlgOf(dir, {{-180, -18}, {-179, -18}, {-179, -17}, {-180, -17}}, rig.factory);
+    const auto area = rig.build(hlgJob(file));
+    ASSERT_TRUE(area.has_value());
+    EXPECT_FALSE(cg::geo::isCrossingArea(**area));
+    EXPECT_TRUE(rig.warnings.isEmpty());
 }

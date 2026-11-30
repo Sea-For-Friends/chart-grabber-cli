@@ -10,6 +10,7 @@ add_library(cg_app STATIC
   gpx_route_reader.cpp
   export_runner.cpp
   download_runner.cpp
+  area_cut.cpp
   job_area.cpp
   job_checks.cpp
   cli_main.cpp

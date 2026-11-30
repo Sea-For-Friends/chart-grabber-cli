@@ -9,6 +9,7 @@
 
 #include "cg/core/sync.h"
 #include "cg/geo/geo_types.h"
+#include "cg/geo/geometry_lonlat.h"
 #include "cg/geo/geometry_projected.h"
 #include "cg/geo/projection.h"
 #include "cg/geo/tile_iterator.h"
@@ -67,10 +68,10 @@ struct PolygonSplit {
 // the walk of the polygon).
 [[nodiscard]] PolygonSplit splitByIterator(ITileIterator& iterator, int splitCount, qint64 tilesTotal);
 
-// The parts of a projected polygon for TileIteratorByParts: the items of a multi-polygon, or the polygon
-// itself.
-[[nodiscard]] std::vector<std::shared_ptr<const IGeometryProjectedSinglePolygon>>
-projectedParts(const std::shared_ptr<const IGeometryProjectedPolygon>& polygon);
+// The parts of a GeometryLonLatCrossingPolygon in a projection, for TileIteratorByParts.
+[[nodiscard]] std::vector<TilePart> crossingParts(const ProjectionPtr& projection,
+                                                  const GeometryProjectedFactory& factory,
+                                                  const IGeometryLonLatMultiPolygon& area);
 
 // Ports ITileIteratorFactory / TTileIteratorFactory (u_TileIteratorFactory.pas). Legacy's
 // MakeTileIterator takes AStartPointX/AStartPointY, each defaulting to -1, and treats *either*
@@ -98,11 +99,11 @@ private:
 // memoised computations.
 class TileIteratorDataProvider {
 public:
-    // byParts: the polygon is the projection of a GeometryLonLatCrossingPolygon; count and split use
-    // TileIteratorByParts.
+    // crossing: the parts of a GeometryLonLatCrossingPolygon (crossingParts); count and split then use
+    // TileIteratorByParts and the polygon is not read.
     TileIteratorDataProvider(ProjectionPtr projection,
                              std::shared_ptr<const IGeometryProjectedPolygon> polygon, int partsCount,
-                             bool byParts = false);
+                             std::vector<TilePart> crossing = {});
 
     [[nodiscard]] const ProjectionPtr& projection() const noexcept { return projection_; }
     [[nodiscard]] const std::shared_ptr<const IGeometryProjectedPolygon>& polygon() const noexcept {
@@ -121,7 +122,7 @@ private:
     ProjectionPtr projection_;
     std::shared_ptr<const IGeometryProjectedPolygon> polygon_;
     int partsCountRequested_;
-    bool byParts_;
+    std::vector<TilePart> crossing_;
 
     mutable core::Mutex mutex_;
     mutable qint64 tilesTotal_ = -1;

@@ -345,6 +345,7 @@ namespace {
 
 constexpr double kTileEdgePixels = 256.0;
 constexpr double kHair = 1e-6; // pixels
+constexpr double kThinPixels = 2.0;
 
 RectI emptyIfNone(const RectI& r) {
     return r.right > r.left && r.bottom > r.top ? r : RectI{};
@@ -352,21 +353,20 @@ RectI emptyIfNone(const RectI& r) {
 
 } // namespace
 
-TileIteratorByParts::TileIteratorByParts(
-    ProjectionPtr projection, std::vector<std::shared_ptr<const IGeometryProjectedSinglePolygon>> parts,
-    qint64 tilesToProcess, std::optional<PointI> startPoint)
+TileIteratorByParts::TileIteratorByParts(ProjectionPtr projection, std::vector<TilePart> parts,
+                                         qint64 tilesToProcess, std::optional<PointI> startPoint)
     : projection_(std::move(projection)), rect_(projection_, RectI{}), tilesTotal_(tilesToProcess),
       stopOnProcessedTilesCount_(tilesToProcess != -1) {
     const RectI world = projection_->tileRect();
     RectI all{};
     bool first = true;
-    for (auto& polygon : parts) {
-        if (!polygon) {
-            continue;
-        }
-        const DoubleRect b = polygon->bounds();
+    for (const TilePart& given : parts) {
+        const DoubleRect b = given.bounds;
         Part part;
-        part.polygon = std::move(polygon);
+        part.polygon = given.polygon;
+        // A part under two pixels in one direction is not tested against its outline (the projection thins it
+        // to a sliver, if it leaves anything): it takes the tiles of its bounds.
+        part.forced = !part.polygon || std::min(b.right - b.left, b.bottom - b.top) < kThinPixels;
         // The tiles whose box, shrunk by the hair, meets the bounds (the test is inclusive).
         part.tiles = RectI{static_cast<int>(std::ceil((b.left + kHair) / kTileEdgePixels)) - 1,
                            static_cast<int>(std::ceil((b.top + kHair) / kTileEdgePixels)) - 1,
@@ -376,7 +376,7 @@ TileIteratorByParts::TileIteratorByParts(
             const int x = static_cast<int>(std::floor((b.left + b.right) / 2 / kTileEdgePixels));
             const int y = static_cast<int>(std::floor((b.top + b.bottom) / 2 / kTileEdgePixels));
             part.tiles = RectI{x, y, x + 1, y + 1};
-            part.forced = true;
+            part.forced = true; // without the test: the tile of the part
         }
         part.tiles.left = std::max(part.tiles.left, world.left);
         part.tiles.top = std::max(part.tiles.top, world.top);
@@ -395,6 +395,7 @@ TileIteratorByParts::TileIteratorByParts(
         }
         parts_.push_back(std::move(part));
     }
+    given_ = std::move(parts);
     rect_ = TileRect(projection_, all);
     startPoint_ = startPoint.value_or(all.topLeft());
     current_ = startPoint_;
@@ -468,13 +469,7 @@ void TileIteratorByParts::reset() {
 
 qint64 TileIteratorByParts::tilesTotal() {
     if (tilesTotal_ < 0) {
-        TileIteratorByParts walk(projection_, [&] {
-            std::vector<std::shared_ptr<const IGeometryProjectedSinglePolygon>> polygons;
-            for (const Part& part : parts_) {
-                polygons.push_back(part.polygon);
-            }
-            return polygons;
-        }());
+        TileIteratorByParts walk(projection_, given_);
         qint64 count = 0;
         PointI tile;
         while (walk.next(tile)) {
