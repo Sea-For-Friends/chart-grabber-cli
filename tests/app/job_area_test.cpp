@@ -1140,21 +1140,29 @@ TEST(JobAreaAcross180, HlgWholeWidthRingStaysAsItWasAlsoWithinTheTolerance) {
         buildHlg(off, dir, {{-179.9999, -85}, {179.9999, -85}, {179.9999, 85}, {-179.9999, 85}}).has_value());
 }
 
-TEST(JobAreaAcross180, HlgRingThatTurnsRoundTheWorldIsRefusedWithItsOwnText) {
+// A ring that goes round the world has an edge longer than 180 degrees, so it gets the text of the long edge;
+// there is no separate text for the turn.
+TEST(JobAreaAcross180, HlgRingsThatGoRoundTheWorldGetTheTextOfTheLongEdge) {
     QTemporaryDir dir;
-    // two edges of exactly 180 and an edge from -180 to 180: the short way round turns by -360
-    Rig a;
-    const auto seamAndTwoHalves = buildHlg(a, dir, {{-180, 0}, {180, 0}, {0, 10}});
-    ASSERT_FALSE(seamAndTwoHalves.has_value());
-    EXPECT_EQ(seamAndTwoHalves.error().exitCode, 3);
-    EXPECT_TRUE(seamAndTwoHalves.error().message.contains(QStringLiteral("round the world")))
-        << qPrintable(seamAndTwoHalves.error().message);
-    // a triangle round the pole: 0, 120, -120
-    Rig b;
-    const auto triangle = buildHlg(b, dir, {{0, 10}, {120, 10}, {-120, 10}});
-    ASSERT_FALSE(triangle.has_value());
-    EXPECT_EQ(triangle.error().exitCode, 3);
-    EXPECT_TRUE(triangle.error().message.contains(QStringLiteral("round the world")));
+    const std::vector<Pts> rings{{{-100, 0}, {0, 1}, {100, 0}},
+                                 {{-180, 85}, {0, 85}, {180, 85}, {180, -85}, {-180, -85}},
+                                 {{0, 10}, {120, 10}, {-120, 10}},
+                                 {{-180, 0}, {180, 0}, {0, 10}}};
+    for (const Pts& ring : rings) {
+        Rig rig;
+        const auto area = buildHlg(rig, dir, ring);
+        ASSERT_FALSE(area.has_value());
+        EXPECT_EQ(area.error().exitCode, 3);
+        EXPECT_TRUE(area.error().message.contains(QStringLiteral("an edge longer than 180° of longitude")))
+            << qPrintable(area.error().message);
+        EXPECT_FALSE(area.error().message.contains(QStringLiteral("round the world. ")) &&
+                     area.error().message.contains(QStringLiteral("turns by")));
+    }
+    // the world rectangle with a vertex on one long edge only: the text names the edge that still needs one
+    Rig rig;
+    const auto area = buildHlg(rig, dir, rings[1]);
+    EXPECT_TRUE(area.error().message.contains(QStringLiteral("every edge from -180 to 180, this one too")))
+        << qPrintable(area.error().message);
 }
 
 TEST(JobAreaAcross180, HlgVerticesUpTo360AreWrappedAndEdgesWithMiddleVerticesPass) {
@@ -1264,4 +1272,16 @@ TEST(JobAreaAcross180, TheWarningForAHoleBeyond180SaysItIsTheHole) {
     ASSERT_TRUE(area.has_value());
     ASSERT_EQ(rig.warnings.size(), 1);
     EXPECT_TRUE(rig.warnings[0].contains(QStringLiteral("a hole of a ring has longitudes beyond 180°")));
+}
+
+// -90.1 and 89.9 are 179.99... apart both ways round, up to rounding: not one area across the seam.
+TEST(JobAreaAcross180, SegmentsAtMinus90Point1And89Point9AreNotMarkedByRounding) {
+    QTemporaryDir dir;
+    Rig rig;
+    const auto area =
+        rig.build(routeJob(writeFile(dir, QStringLiteral("o.gpx"),
+                                     twoSegments({{-90.1, 10}, {-90.1, 11}}, {{89.9, 10}, {89.9, 11}})),
+                           {}, 2.0));
+    ASSERT_TRUE(area.has_value());
+    EXPECT_FALSE(cg::geo::isCrossingArea(**area));
 }

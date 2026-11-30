@@ -70,7 +70,7 @@ bool partsLieAcrossTheSeam(std::vector<geo::LonLatRect> boxes) {
     for (std::size_t i = 1; i < merged.size(); ++i) {
         biggest = std::max(biggest, merged[i].first - merged[i - 1].second);
     }
-    return biggest > seamGap;
+    return biggest > seamGap + 1e-6; // segments at -90.1 and 89.9 are not one area by rounding
 }
 
 // The area is the marked one (one rule per part, kept in the session) when a ring was cut at 180, or when its
@@ -227,30 +227,15 @@ std::expected<Polygon, CliError> rectangleArea(const Job& job, const geo::Geomet
 }
 
 // A ring of a .hlg file: the text of its refusal, or nothing. An edge that turns more than 180 degrees of
-// longitude (the closing edge too) is refused, as is a ring that turns round the world; the edge from -180 to
-// 180 (both within 1e-6) is the whole-width ring of a world rectangle and stays as it was, but only when the
-// ring read the short way has no width.
+// longitude (the closing edge too) is refused (a ring that turns round the world has such an edge); the edge
+// from -180 to 180 (both within 1e-6) is the whole-width ring of a world rectangle and stays as it was, but
+// only when the ring read the short way has no width.
 std::optional<QString> hlgRingRefusal(std::span<const geo::LonLat> ring, const QString& file) {
     constexpr double kTolerance = 1e-6;
     if (ring.size() < 2) {
         return std::nullopt;
     }
     const std::vector<double> lons = unwrapLongitudes(ring);
-    double closing = ring.front().lon - ring.back().lon;
-    while (closing > 180.0) {
-        closing -= 360.0;
-    }
-    while (closing < -180.0) {
-        closing += 360.0;
-    }
-    const double turn = lons.back() + closing - lons.front();
-    if (std::abs(turn) > kTolerance) {
-        return QStringLiteral(
-                   "%1: a ring goes once or more round the world (its longitude turns by %2°); cut it "
-                   "into rings that do not")
-            .arg(file)
-            .arg(turn);
-    }
     const auto [low, high] = std::ranges::minmax(lons);
     for (std::size_t i = 0; i < ring.size(); ++i) {
         const geo::LonLat a = ring[i];
@@ -264,13 +249,19 @@ std::optional<QString> hlgRingRefusal(std::span<const geo::LonLat> ring, const Q
         if (wholeWidth && high - low <= kTolerance) {
             continue;
         }
-        return QStringLiteral(
-                   "%1: a ring has an edge longer than 180° of longitude (from %2 to %3); it would "
-                   "go the long way round the world. Put a vertex in the middle of the edge, or write "
-                   "the longitudes past 180 (179 and 181) instead of 179 and -179")
-            .arg(file)
-            .arg(a.lon)
-            .arg(b.lon);
+        QString text =
+            QStringLiteral(
+                "%1: a ring has an edge longer than 180° of longitude (from %2 to %3); it would "
+                "go the long way round the world. Put a vertex in the middle of the edge, or write "
+                "the longitudes past 180 (179 and 181) instead of 179 and -179")
+                .arg(file)
+                .arg(a.lon)
+                .arg(b.lon);
+        if (wholeWidth) { // the other vertices make this edge a real long one
+            text += QStringLiteral(". A ring over the whole width needs a vertex in the middle of every edge "
+                                   "from -180 to 180, this one too");
+        }
+        return text;
     }
     return std::nullopt;
 }
