@@ -79,6 +79,7 @@ Polygon markIfAcross(Polygon polygon) {
         return polygon;
     }
     std::vector<geo::LonLatRect> boxes;
+    boxes.reserve(multi->count());
     for (std::size_t i = 0; i < multi->count(); ++i) {
         boxes.push_back(multi->item(i)->bounds());
     }
