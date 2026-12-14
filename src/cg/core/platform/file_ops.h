@@ -10,13 +10,38 @@
 #include <QByteArray>
 #include <QString>
 
+#include <functional>
 #include <system_error>
 
 namespace cg::core::platform {
 
 // Moves `from` to `to`; an existing FILE at `to` is replaced (POSIX rename(2); Windows MoveFileExW with
-// MOVEFILE_REPLACE_EXISTING, which is not atomic across a crash). The error is empty on success.
+// MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH, which is not atomic across a crash). The error is empty
+// on success.
 [[nodiscard]] std::error_code replaceFile(const QString& from, const QString& to);
+
+// Writes the content of the file at `path` to the storage as far as the operating system can promise it:
+// fsync on POSIX (F_FULLFSYNC on macOS, fsync when that fails), FlushFileBuffers on Windows. The error is
+// empty on success.
+[[nodiscard]] std::error_code syncFile(const QString& path);
+
+// True when the error of syncFile says that the file system cannot sync (EINVAL, ENOTSUP, EOPNOTSUPP, ENOSYS;
+// Windows ERROR_INVALID_FUNCTION), which is not a failed write.
+[[nodiscard]] bool syncNotSupported(const std::error_code& error);
+
+// Writes the directory entries of the directory that holds `path` to the storage (POSIX only; nothing on
+// Windows). A file system that cannot sync a directory is not an error: the result is not reported.
+void syncDirectoryOf(const QString& path);
+
+// The three steps of a durable replacement, replaceable in tests (the export runner takes them).
+struct DurableFileOps {
+    std::function<std::error_code(const QString&)> syncFile;
+    std::function<std::error_code(const QString&, const QString&)> replaceFile;
+    std::function<void(const QString&)> syncDirectoryOf;
+};
+
+// The real operations: syncFile, replaceFile, syncDirectoryOf.
+[[nodiscard]] const DurableFileOps& systemFileOps();
 
 // Moves `from` to `to`, a file or a directory; fails (false, errno set) when `to` exists on Windows. On POSIX
 // it is std::rename, which would replace a file, so callers check that `to` is absent first.

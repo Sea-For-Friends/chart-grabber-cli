@@ -111,3 +111,24 @@ TEST(FileOps, NativePathKeepsNonAsciiCharacters) {
     const std::filesystem::path path = nativePath(QStringLiteral("C:/x/") + kName);
     EXPECT_EQ(QString::fromStdU16String(path.filename().u16string()), kName);
 }
+
+TEST(FileOps, SyncFileSucceedsOnAnExistingFileAndFailsOnAMissingOne) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString f = QDir(dir.path()).filePath(kName);
+    writeFile(f, "x");
+    EXPECT_FALSE(cg::core::platform::syncFile(f));
+    EXPECT_TRUE(static_cast<bool>(cg::core::platform::syncFile(f + QStringLiteral(".none"))));
+    cg::core::platform::syncDirectoryOf(f); // no result to check; must not crash
+}
+
+TEST(FileOps, OnlyAFileSystemThatCannotSyncIsNotAFailedWrite) {
+    using cg::core::platform::syncNotSupported;
+    for (const std::errc code : {std::errc::invalid_argument, std::errc::not_supported,
+                                 std::errc::operation_not_supported, std::errc::function_not_supported}) {
+        EXPECT_TRUE(syncNotSupported(std::make_error_code(code)));
+    }
+    EXPECT_FALSE(syncNotSupported(std::make_error_code(std::errc::io_error)));
+    EXPECT_FALSE(syncNotSupported(std::make_error_code(std::errc::no_space_on_device)));
+    EXPECT_FALSE(syncNotSupported({}));
+}
