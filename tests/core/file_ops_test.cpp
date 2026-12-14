@@ -124,39 +124,15 @@ TEST(FileOps, SyncFileSucceedsOnAnExistingFileAndFailsOnAMissingOne) {
     cg::core::platform::syncDirectoryOf(f); // no result to check; must not crash
 }
 
-TEST(FileOps, ReplaceFileDurablyFlushesThenRenamesThenSyncsTheDirectory) {
-    QStringList steps;
-    DurableFileOps ops;
-    ops.syncFile = [&](const QString&) {
-        steps << QStringLiteral("sync");
-        return std::error_code();
-    };
-    ops.replaceFile = [&](const QString&, const QString&) {
-        steps << QStringLiteral("rename");
-        return std::error_code();
-    };
-    ops.syncDirectoryOf = [&](const QString&) { steps << QStringLiteral("dir"); };
-    EXPECT_FALSE(replaceFileDurably(QStringLiteral("a"), QStringLiteral("b"), ops));
-    EXPECT_EQ(steps, (QStringList{QStringLiteral("sync"), QStringLiteral("rename"), QStringLiteral("dir")}));
-}
-
-TEST(FileOps, ReplaceFileDurablyStopsAtAFailedFlushOrRename) {
-    QStringList steps;
-    DurableFileOps ops;
-    ops.syncFile = [&](const QString&) {
-        steps << QStringLiteral("sync");
-        return std::make_error_code(std::errc::io_error);
-    };
-    ops.replaceFile = [&](const QString&, const QString&) {
-        steps << QStringLiteral("rename");
-        return std::make_error_code(std::errc::permission_denied);
-    };
-    ops.syncDirectoryOf = [&](const QString&) { steps << QStringLiteral("dir"); };
-    EXPECT_EQ(replaceFileDurably(QStringLiteral("a"), QStringLiteral("b"), ops),
-              std::make_error_code(std::errc::io_error));
-    EXPECT_EQ(steps, QStringList{QStringLiteral("sync")});
-    steps.clear();
-    ops.syncFile = [&](const QString&) { return std::error_code(); };
-    EXPECT_TRUE(static_cast<bool>(replaceFileDurably(QStringLiteral("a"), QStringLiteral("b"), ops)));
-    EXPECT_EQ(steps, QStringList{QStringLiteral("rename")});
+TEST(FileOps, OnlyAFileSystemThatCannotSyncIsNotAFailedWrite) {
+    using cg::core::platform::syncNotSupported;
+#ifndef _WIN32
+    for (const std::errc code : {std::errc::invalid_argument, std::errc::not_supported,
+                                 std::errc::operation_not_supported, std::errc::function_not_supported}) {
+        EXPECT_TRUE(syncNotSupported(std::make_error_code(code)));
+    }
+    EXPECT_FALSE(syncNotSupported(std::make_error_code(std::errc::io_error)));
+    EXPECT_FALSE(syncNotSupported(std::make_error_code(std::errc::no_space_on_device)));
+#endif
+    EXPECT_FALSE(syncNotSupported({}));
 }

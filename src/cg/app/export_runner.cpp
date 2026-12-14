@@ -286,8 +286,8 @@ ExportResult exportSource(const ResolvedSource& source, const Job& job,
     }
 
     // --overwrite must replace the old file and never lose it on a failure. POSIX rename(2) does that
-    // atomically; on Windows replaceFile is MoveFileExW(REPLACE_EXISTING): it replaces, but is not atomic
-    // across a crash.
+    // atomically; on Windows replaceFile is MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH): it replaces, but
+    // is not atomic across a crash. The file is flushed to the storage before the rename.
     if (!job.overwrite && QFileInfo::exists(source.outFile)) {
         return failed(part, ExportOutcome::Failed,
                       QCoreApplication::translate("cg::app", "the file %1 exists").arg(source.outFile));
@@ -295,9 +295,16 @@ ExportResult exportSource(const ResolvedSource& source, const Job& job,
     // The last connection to the part file is closed: flush it, rename, then sync the directory. A failed
     // flush leaves the old file as it is.
     if (const std::error_code flushed = fileOps.syncFile(part)) {
-        return failed(part, ExportOutcome::Failed,
-                      QCoreApplication::translate("cg::app", "cannot write %1 to the storage: %2")
-                          .arg(part, QString::fromStdString(flushed.message())));
+        if (core::platform::syncNotSupported(flushed)) {
+            // the file system cannot sync: the file is renamed as it is
+            console.warning(Tr::tr("%1: the file system cannot write the file to the storage; the file is "
+                                   "renamed without it")
+                                .arg(source.outFile));
+        } else {
+            return failed(part, ExportOutcome::Failed,
+                          QCoreApplication::translate("cg::app", "cannot write %1 to the storage: %2")
+                              .arg(part, QString::fromStdString(flushed.message())));
+        }
     }
     if (const std::error_code ec = fileOps.replaceFile(part, source.outFile)) {
         return failed(

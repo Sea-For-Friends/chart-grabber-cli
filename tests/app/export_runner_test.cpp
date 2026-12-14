@@ -613,6 +613,24 @@ TEST_F(ExportRunnerTest, T0526_AFailedFlushKeepsTheOldFileAndRemovesThePart) {
     }
 }
 
+// A file system that cannot sync (EINVAL, ENOTSUP, ENOSYS) is no failure: the file is renamed and a warning
+// is printed; EIO still fails.
+TEST_F(ExportRunnerTest, T0526_AFileSystemThatCannotSyncStillRenamesAndWarns) {
+    const std::vector<std::pair<std::errc, bool>> cases{{std::errc::invalid_argument, true},
+                                                        {std::errc::not_supported, true},
+                                                        {std::errc::function_not_supported, true},
+                                                        {std::errc::io_error, false}};
+    for (const auto& [code, renames] : cases) {
+        SCOPED_TRACE(static_cast<int>(code));
+        QFile::remove(out_);
+        core::platform::DurableFileOps ops = core::platform::systemFileOps();
+        ops.syncFile = [code = code](const QString&) { return std::make_error_code(code); };
+        const ExportResult r = run(source(makeMap({{1, 1}})), job(), {}, nullptr, false, ops);
+        EXPECT_EQ(r.outcome, renames ? ExportOutcome::Written : ExportOutcome::Failed);
+        EXPECT_EQ(QFile::exists(out_), renames);
+    }
+}
+
 // Caller contract: a bare relative out name (`--out o.mbtiles`) is made absolute.
 TEST_F(ExportRunnerTest, ABareRelativeOutNameIsWrittenInTheCurrentDirectory) {
     const auto map = makeMap({{1, 1}}); // before the chdir: the fixture is read by a relative path

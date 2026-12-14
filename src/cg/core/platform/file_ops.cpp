@@ -83,20 +83,19 @@ void syncDirectoryOf(const QString& path) {
 #endif
 }
 
+bool syncNotSupported(const std::error_code& error) {
+#ifdef _WIN32
+    return error.category() == std::system_category() && error.value() == ERROR_INVALID_FUNCTION;
+#else
+    return error.category() == std::generic_category() &&
+           (error.value() == EINVAL || error.value() == ENOTSUP || error.value() == EOPNOTSUPP ||
+            error.value() == ENOSYS);
+#endif
+}
+
 const DurableFileOps& systemFileOps() {
     static const DurableFileOps ops{syncFile, replaceFile, syncDirectoryOf};
     return ops;
-}
-
-std::error_code replaceFileDurably(const QString& from, const QString& to, const DurableFileOps& ops) {
-    if (const std::error_code ec = ops.syncFile(from)) {
-        return ec;
-    }
-    if (const std::error_code ec = ops.replaceFile(from, to)) {
-        return ec;
-    }
-    ops.syncDirectoryOf(to);
-    return {};
 }
 
 bool renamePath(const QString& from, const QString& to) {
