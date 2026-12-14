@@ -41,7 +41,7 @@ The file `NOTICE` in the zip lists the third-party libraries that come with it a
 
 ```
 $ chart-grabber-cli --version
-chart-grabber-cli 2026.11.3 (79eee5933da7)
+chart-grabber-cli 2026.12.1 (04d7dc982547)
 ```
 
 A map source is a folder ending in `.zmp` (or a file ending in `.source.json`) that tells the program where a map's
@@ -347,6 +347,25 @@ written: …/charts/Sentinel2-Cloudless-2025.mbtiles  100 tiles  564.0 KB
 - `--replace --replace-if-size-differs` replaces a tile only when the server's copy has a different size.
 - Without `--overwrite` an existing chart file is never touched (see Troubleshooting).
 
+If a program such as OpenCPN keeps the chart open, write the new chart beside it with `--out-suffix`. The file of the
+old name is not touched:
+
+```
+$ chart-grabber-cli run --maps="$MAPS" --source="Sentinel-2 Cloudless 2025 (EOX)" --bbox=-1.34,50.74,-1.24,50.78 --zooms=10-15 --out=charts/ --out-suffix=.new
+…
+written: …/charts/Sentinel2-Cloudless-2025.mbtiles.new  100 tiles  564.0 KB
+$ ls charts/
+Sentinel2-Cloudless-2025.mbtiles
+Sentinel2-Cloudless-2025.mbtiles.new
+…
+```
+
+- Close the chart in the other program, then replace the old file with the new one, for example
+  `mv charts/Sentinel2-Cloudless-2025.mbtiles.new charts/Sentinel2-Cloudless-2025.mbtiles`.
+- The suffix applies to the base file and to the overlay file. In a job file the key is `OutSuffix`.
+- An existing file of the new name is replaced only with `--overwrite`. After a failure or Ctrl-C that file is as it
+  was before the run.
+
 ## 6. How to make a chart along a route
 
 Give a GPX file and the width of the corridor; only the tiles along the route are downloaded.
@@ -446,17 +465,17 @@ total         228   228                           ~4.5 MB (assumed)
 ```
 $ cat bad.conf
 [Job]
-Source=EMODnet Bathymetry (European seas)
+Source=EMODnet Bathymetry (European seas, depth shading)
 BBox=-1.34,50.74,-1.24,50.78
 Zooms=10-15
 Area=1
 $ chart-grabber-cli estimate --maps="$MAPS" --job=bad.conf
 warning: Skipped unknown key "[Job] Area" in job file bad.conf
-EMODnet Bathymetry (European seas)
- zoom  z+1  tiles  bbox  present  marked missing          to download
-   10   11      1     1     0.0%            0.0%   ~20.0 KB (assumed)
+EMODnet Bathymetry (European seas, depth shading)
+ zoom  z+1  tiles  bbox  present  marked missing  to download
+   10   11      1     1     0.0%            0.0%     ~51.3 KB
 …
-total         100   100                             ~2.0 MB (assumed)
+total         100   100                               ~5.0 MB
 ```
 
 A key written in the wrong section, such as `Threads` in `[Job]`, stops the program: `error: key "Threads" belongs in [Download], not in [Job] of bad.conf` (exit code 2). An option on the command line that the program does not know also stops it (exit code 2).
@@ -942,6 +961,7 @@ Job options (flags or --job FILE, section [Job]):
     --description=TEXT              MBTiles description of the base file
     --attribution=TEXT              MBTiles attribution of the base file
     --overwrite                     replace an existing output file
+    --out-suffix=SUFFIX             write each output file to its name plus SUFFIX, such as .new; the file of that name is not touched
 
 Download options (flags or section [Download]):
     --threads=N                     workers per source, 1 to 64
