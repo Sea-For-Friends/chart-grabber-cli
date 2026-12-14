@@ -222,9 +222,9 @@ TileIteratorFactory::makeTileIterator(const ProjectionPtr& projection,
     // branch). Dereferencing *projected here instead would be UB, so the null case is special-cased
     // to skip straight to TileIteratorByPolygon, which already reproduces that same
     // empty-setup-for-a-null-polygon behavior.
-    if (const auto crossing = std::dynamic_pointer_cast<const GeometryLonLatPartsPolygon>(lonLatPolygon)) {
+    if (const auto byParts = std::dynamic_pointer_cast<const GeometryLonLatPartsPolygon>(lonLatPolygon)) {
         return std::make_unique<TileIteratorByParts>(
-            projection, crossingParts(projection, *geometryProjectedFactory_, *crossing), tilesToProcess,
+            projection, crossingParts(projection, *geometryProjectedFactory_, *byParts), tilesToProcess,
             startPoint);
     }
     if (projected) {
@@ -240,16 +240,16 @@ TileIteratorFactory::makeTileIterator(const ProjectionPtr& projection,
 
 TileIteratorDataProvider::TileIteratorDataProvider(ProjectionPtr projection,
                                                    std::shared_ptr<const IGeometryProjectedPolygon> polygon,
-                                                   int partsCount, std::vector<TilePart> crossing)
+                                                   int partsCount, std::vector<TilePart> parts)
     : projection_(std::move(projection)), polygon_(std::move(polygon)), partsCountRequested_(partsCount),
-      crossing_(std::move(crossing)) {
+      parts_(std::move(parts)) {
     Q_ASSERT(partsCountRequested_ >= 1);
 }
 
 void TileIteratorDataProvider::prepareCountLocked() const {
     if (tilesTotal_ == -1) {
-        tilesTotal_ = !crossing_.empty() ? TileIteratorByParts(projection_, crossing_).tilesTotal()
-                                         : calcTileCountInProjectedPolygon(*projection_, *polygon_);
+        tilesTotal_ = !parts_.empty() ? TileIteratorByParts(projection_, parts_).tilesTotal()
+                                      : calcTileCountInProjectedPolygon(*projection_, *polygon_);
     }
 }
 
@@ -276,8 +276,8 @@ void TileIteratorDataProvider::ensureSplit() const {
 
     prepareCountLocked();
     if (partsCountRequested_ == 1 || tilesTotal_ < 2) {
-        const RectI tileRect = !crossing_.empty()
-                                   ? TileIteratorByParts(projection_, crossing_).tilesRect().rect()
+        const RectI tileRect = !parts_.empty()
+                                   ? TileIteratorByParts(projection_, parts_).tilesRect().rect()
                                    : roundRect(projection_->pixelRectFloat2TileRectFloat(polygon_->bounds()),
                                                RectRounding::Outside);
         startPoints_ = {tileRect.topLeft()};
@@ -285,8 +285,8 @@ void TileIteratorDataProvider::ensureSplit() const {
         partsCount_ = 1;
     } else {
         PolygonSplit split = [&] {
-            if (!crossing_.empty()) {
-                TileIteratorByParts walk(projection_, crossing_);
+            if (!parts_.empty()) {
+                TileIteratorByParts walk(projection_, parts_);
                 return splitByIterator(walk, partsCountRequested_, tilesTotal_);
             }
             return splitProjectedPolygon(*projection_, *polygon_, partsCountRequested_, tilesTotal_);

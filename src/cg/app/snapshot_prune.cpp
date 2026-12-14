@@ -37,7 +37,11 @@ core::Result<qint64> pruneOtherSnapshots(const maptype::IMapType& map,
     qint64 deleted = 0;
     for (const quint8 zoom : zooms) {
         // the same walk as fillReport (budget by the legacy count)
-        const qint64 budget = legacyTileCount(projectionSet->zoom(zoom), area, app);
+        const auto counted = legacyTileCount(projectionSet->zoom(zoom), area, app, stop);
+        if (!counted) {
+            return std::unexpected(counted.error());
+        }
+        const qint64 budget = *counted;
         if (budget == 0) {
             continue;
         }

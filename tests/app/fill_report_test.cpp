@@ -7,6 +7,7 @@
 // storage: see tile_estimate_rig.h (z6: 80 tiles, 10 present summing 15000, 6 markers, 3 NotExists
 // entries + 61 unknown = 64 missing).
 #include "cg/app/fill_report.h"
+#include "cg/app/tile_estimate.h"
 
 #include <QLocale>
 
@@ -176,4 +177,26 @@ TEST_F(FillReportTest, T0524_CrossingAreaReportsEveryTileOfTheWalkOnce) {
     EXPECT_EQ((*result)[0].tiles, 1);
     EXPECT_EQ((*result)[1].tiles, 96);
     EXPECT_EQ(storage_->calls.size(), 97U);
+}
+
+// Parts of a new job that touch on a tile border and overlap: the report looks at as many tiles as the count
+// says, each once.
+TEST_F(FillReportTest, T0525_PartsAreaReportsAsManyTilesAsTheCount) {
+    auto builder = app().lonLatFactory()->makePolygonBuilder();
+    builder.addPolygon(*rect(0, 10, 11.25, 5));
+    builder.addPolygon(*rect(11.25, 10, 22.5, 5));
+    builder.addPolygon(*rect(5, 8, 15, 3));
+    const auto area = std::make_shared<const cg::geo::GeometryLonLatPartsPolygon>(
+        std::dynamic_pointer_cast<const cg::geo::IGeometryLonLatMultiPolygon>(builder.makeStaticAndClear()));
+    const std::vector<quint8> zooms{3, 5, 6, 7};
+    const auto result = fillReport(*map_, *area, zooms, app(), std::stop_token{});
+    ASSERT_TRUE(result.has_value());
+    qint64 all = 0;
+    for (std::size_t i = 0; i < zooms.size(); ++i) {
+        const auto counted = cg::app::legacyTileCount(map_->projectionSet()->zoom(zooms[i]), *area, app());
+        ASSERT_TRUE(counted.has_value());
+        EXPECT_EQ((*result)[i].tiles, *counted) << static_cast<int>(zooms[i]);
+        all += *counted;
+    }
+    EXPECT_EQ(static_cast<qint64>(storage_->calls.size()), all);
 }

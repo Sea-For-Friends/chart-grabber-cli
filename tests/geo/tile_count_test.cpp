@@ -321,3 +321,49 @@ TEST(TileIteratorFactory, OlderTwoPartPolygonCountsFewerTilesThanItWalksAndACros
     EXPECT_FALSE(cg::geo::isCrossingArea(*marked));
     EXPECT_TRUE(cg::geo::isPartsArea(*marked));
 }
+
+// Parts of a new job that touch on a tile border (11.25 is a border from zoom 5) and overlap: the count of
+// the data provider is what the walk yields, the shares of the workers add up to it and the shares walked one
+// after the other are the whole walk, with one worker and with four.
+TEST(TileIteratorDataProviderParts, CountSharesAndEmittedTilesAgreeAtEveryZoom) {
+    auto factory = makeSetFactory();
+    cg::geo::GeometryLonLatFactory lonLat;
+    auto builder = lonLat.makePolygonBuilder();
+    builder.addPolygon(*lonLat.createPolygonByRect({0, 10, 11.25, 5}));
+    builder.addPolygon(*lonLat.createPolygonByRect({11.25, 10, 22.5, 5}));
+    builder.addPolygon(*lonLat.createPolygonByRect({5, 8, 15, 3}));
+    const auto area = std::make_shared<const cg::geo::GeometryLonLatPartsPolygon>(
+        std::dynamic_pointer_cast<const cg::geo::IGeometryLonLatMultiPolygon>(builder.makeStaticAndClear()));
+    const auto projectedFactory = std::make_shared<const GeometryProjectedFactory>();
+    const TileIteratorFactory iterators(projectedFactory);
+    for (quint8 zoom = 0; zoom <= 8; ++zoom) {
+        const ProjectionPtr projection = atZoom(factory, kProjEpsgGoogle, zoom);
+        std::vector<PointI> all;
+        {
+            auto walk = iterators.makeTileIterator(projection, area);
+            PointI tile;
+            while (walk->next(tile)) {
+                all.push_back(tile);
+            }
+        }
+        for (const int workers : {1, 4}) {
+            SCOPED_TRACE(testing::Message() << "zoom " << static_cast<int>(zoom) << " workers " << workers);
+            const cg::geo::TileIteratorDataProvider provider(
+                projection, nullptr, workers, cg::geo::crossingParts(projection, *projectedFactory, *area));
+            EXPECT_EQ(provider.tilesTotal(), static_cast<qint64>(all.size()));
+            std::vector<PointI> emitted;
+            qint64 shares = 0;
+            for (int i = 0; i < provider.partsCount(); ++i) {
+                shares += provider.tilesToProcess(i);
+                auto share = iterators.makeTileIterator(projection, area, provider.tilesToProcess(i),
+                                                        provider.startPoint(i));
+                PointI tile;
+                while (share->next(tile)) {
+                    emitted.push_back(tile);
+                }
+            }
+            EXPECT_EQ(shares, provider.tilesTotal());
+            EXPECT_EQ(emitted, all);
+        }
+    }
+}
