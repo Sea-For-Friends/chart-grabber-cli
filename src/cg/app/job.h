@@ -51,7 +51,10 @@ struct Job {
     QString proxy, cacheDir;
     QStringList mapsDirs; // --maps, absolute, in the order given
     QStringList slsFiles; // resume, as typed
-    QString filter;       // sources, probe
+    QString jobFile;      // --job as given; empty without --job
+    QStringList
+        jobFileSkipped; // unknown keys ("[Job] Bounds") and sections ("[Plugin]") of the job file, in order
+    QString filter;     // sources, probe
     geo::LonLat probeAt{0, 0};
     int probeZoom = 10;
     int verbosity = 0;        // -q = -1, -v = 1

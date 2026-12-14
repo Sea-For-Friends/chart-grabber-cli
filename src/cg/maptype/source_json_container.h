@@ -9,12 +9,16 @@
 // Children: "params.txt" (an ini with a [PARAMS] section carrying the key mapping) and "EmptyTiles"
 // (the decoded `emptyTiles` samples); binary("GetUrlScript.js") is the script text, which
 // TileDownloadSubsystem hands to the JavaScript factory.
+//
+// A member of the file that the format does not know is skipped unread and its path is kept in skippedKeys();
+// a name that differs from a known one only in letter case is an error.
 
 #include "cg/core/config_provider.h"
 #include "cg/core/result.h"
 
 #include <QByteArray>
 #include <QString>
+#include <QStringList>
 
 #include <memory>
 
@@ -40,13 +44,20 @@ public:
     [[nodiscard]] QStringList valueNames() const override;
 
     SourceJsonContainer(core::IConfigProviderPtr params, core::IConfigProviderPtr emptyTiles,
-                        QByteArray script, bool hasScript);
+                        QByteArray script, bool hasScript, QStringList skippedKeys = {});
+
+    // Paths of the skipped members ("bounds", "snapshot.step"), sorted ordinally; all of them.
+    [[nodiscard]] const QStringList& skippedKeys() const { return skippedKeys_; }
 
 private:
     core::IConfigProviderPtr params_;
     core::IConfigProviderPtr emptyTiles_; // null when no samples
     QByteArray script_;
     bool hasScript_;
+    QStringList skippedKeys_;
 };
+
+// `"a", "b", and 2 more`: at most 10 names quoted, `"` and characters below U+0020 shown as `?`.
+[[nodiscard]] QString skippedKeyList(const QStringList& names);
 
 } // namespace cg::maptype

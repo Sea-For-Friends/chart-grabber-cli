@@ -28,6 +28,7 @@
 #include "cg/geo/projection_type.h"
 #include "cg/geo/value_to_string.h"
 #include "cg/maptype/map_type_gui_config.h"
+#include "cg/maptype/source_json_container.h"
 #include "cg/maptype/zmp_info.h"
 #include "cg/region/download_session.h"
 #include "cg/storage/simple_tile_storage_config.h"
@@ -674,6 +675,11 @@ int runCli(const QStringList& arguments, const std::stop_token& termination, con
         return job.error().exitCode;
     }
     Console console(job->verbosity, job->progress);
+    if (!job->jobFileSkipped.isEmpty()) {
+        console.warning((job->jobFileSkipped.size() == 1 ? Tr::tr("Skipped unknown key %1 in job file %2")
+                                                         : Tr::tr("Skipped unknown keys %1 in job file %2"))
+                            .arg(maptype::skippedKeyList(job->jobFileSkipped), job->jobFile));
+    }
     console.setProgressRecords(job->progressMode == ProgressMode::Lines);
     if (job->command == Command::Help) {
         console.result(helpText());

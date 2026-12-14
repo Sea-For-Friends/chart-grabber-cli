@@ -35,7 +35,8 @@ public:
 };
 
 // Replaces legacy ShowErrorMessage (a modal box). Called on the constructing thread, once per rejected
-// ZMP, in load order, before the next ZMP is read.
+// ZMP, in load order, before the next ZMP is read. The warning sink gets one line per accepted
+// *.source.json file that had skipped keys, after the file is appended; it is not a rejection.
 using ZmpErrorSink = std::function<void(const QString& message)>;
 
 class ZmpInfoSet final : public IZmpInfoSet { // TZmpInfoSet, u_ZmpInfoSet.pas:43-62
@@ -48,7 +49,8 @@ public:
                const core::ContentTypeRegistry& contentTypes,
                const vector::IAppearanceOfMarkFactory& appearanceOfMarkFactory,
                const vector::MarkPictureListPtr& markPictureList, const QString& rootFolder,
-               const QStringList& relativeNames, const ZmpErrorSink& showError);
+               const QStringList& relativeNames, const ZmpErrorSink& showError,
+               const ZmpErrorSink& showWarning = {});
 
     [[nodiscard]] IZmpInfoPtr zmpByGuid(const QUuid& guid) const override;
     [[nodiscard]] const std::vector<QUuid>& guids() const override { return guids_; }

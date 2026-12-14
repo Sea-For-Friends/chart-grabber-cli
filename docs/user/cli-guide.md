@@ -441,16 +441,25 @@ OpenSeaMap Seamarks
 total         228   228                           ~4.5 MB (assumed)
 ```
 
-- A misspelt key stops the program (exit code 2):
+- A key the program does not know is skipped with a warning; the command runs.
 
 ```
 $ cat bad.conf
 [Job]
+Source=EMODnet Bathymetry (European seas)
+BBox=-1.34,50.74,-1.24,50.78
+Zooms=10-15
 Area=1
 $ chart-grabber-cli estimate --maps="$MAPS" --job=bad.conf
-error: unknown key "Area" in [Job] of bad.conf
-Usage: chart-grabber-cli COMMAND [options]; chart-grabber-cli --help
+warning: Skipped unknown key "[Job] Area" in job file bad.conf
+EMODnet Bathymetry (European seas)
+ zoom  z+1  tiles  bbox  present  marked missing          to download
+   10   11      1     1     0.0%            0.0%   ~20.0 KB (assumed)
+…
+total         100   100                             ~2.0 MB (assumed)
 ```
+
+A key written in the wrong section, such as `Threads` in `[Job]`, stops the program: `error: key "Threads" belongs in [Download], not in [Job] of bad.conf` (exit code 2). An option on the command line that the program does not know also stops it (exit code 2).
 
 ## 8. How to work behind a proxy or on a machine without internet
 

@@ -503,7 +503,18 @@ QString applyJobFile(Job& job, const QString& path, bool& areaClash) {
                        key.compare(QLatin1String(opt.key), Qt::CaseInsensitive) == 0;
             });
             if (row == optionTable().end()) {
-                return Tr::tr("unknown key %1 in [%2] of %3").arg(quoted(key), section, path);
+                const auto other = std::ranges::find_if(optionTable(), [&](const Opt& opt) {
+                    return opt.key != nullptr && opt.group != group &&
+                           key.compare(QLatin1String(opt.key), Qt::CaseInsensitive) == 0;
+                });
+                if (other != optionTable().end()) {
+                    return Tr::tr("key %1 belongs in [%2], not in [%3] of %4")
+                        .arg(quoted(key),
+                             other->group == Group::Job ? QStringLiteral("Job") : QStringLiteral("Download"),
+                             section, path);
+                }
+                job.jobFileSkipped.append(QStringLiteral("[%1] %2").arg(section, key));
+                continue;
             }
             const QString origin = Tr::tr("key %1 in [%2] of %3").arg(key, section, path);
             QString error = applyOne(job, *row, provider->readString(key), base, origin);
@@ -514,6 +525,13 @@ QString applyJobFile(Job& job, const QString& path, bool& areaClash) {
                 areaClash = true;
                 return Tr::tr("--bbox, --polygon, --route: only one may be given (%1)").arg(path);
             }
+        }
+    }
+    QStringList seen{QStringLiteral("job"), QStringLiteral("download")};
+    for (const QString& name : (*opened)->subItemNames()) {
+        if (!seen.contains(name, Qt::CaseInsensitive)) {
+            seen.append(name);
+            job.jobFileSkipped.append(QStringLiteral("[%1]").arg(name));
         }
     }
     return {};
@@ -628,7 +646,8 @@ std::expected<Job, CliError> parseJob(const QStringList& arguments) {
     // The file first, the flags second: a flag beats the same key of the file.
     if (parser.isSet(QStringLiteral("job"))) {
         bool areaClash = false;
-        const QString error = applyJobFile(job, parser.value(QStringLiteral("job")), areaClash);
+        job.jobFile = parser.value(QStringLiteral("job"));
+        const QString error = applyJobFile(job, job.jobFile, areaClash);
         if (!error.isEmpty()) {
             return areaClash ? areaClashError(error) : usageError(error);
         }

@@ -15,8 +15,7 @@ folder whose name ends in `.zmp`. It looks up to six levels below the folder. Fo
 `--maps`. When two sources have one GUID, the later folder wins and the program says so. Two files with one GUID in one
 folder: the second is skipped with a warning.
 
-A source file is one JSON object. The file is UTF-8, with or without a byte-order mark, and has no comments. A key that is
-not in the table, a value of the wrong type or a missing required key stops that file from loading. The message names the key.
+A source file is one JSON object. The file is UTF-8, with or without a byte-order mark, and has no comments. A missing required key or a value of the wrong type stops that file from loading. The message names the key. A key that is not in the tables below is skipped: the file loads, and the program prints one warning that names every skipped key, such as `warning: Skipped unknown key "bounds" in map solent.source.json`. So a file written for a later version of the program loads in this one. The same holds for the members of `snapshot`, `crop` and `script`. A key that differs from a known key only in letter case, such as `maxzoom` for `maxZoom`, is a typo: it stops the file with `"maxzoom": unknown key; the key is spelt "maxZoom"`.
 
 Text that depends on the language is a string, or an object with the default under the empty key:
 `{ "": "Bing - Satellite", "ru": "Bing - Спутник" }`. The program runs in English. It reads `""` and `"en"` (`"en"` wins) and
@@ -153,9 +152,12 @@ The values of `type`:
 
 ## Troubleshooting
 
-The messages for an unknown key, a wrong encoding, a duplicate GUID and a source that is not listed are in
+The messages for a skipped key, a wrong encoding, a duplicate GUID and a source that is not listed are in
 [sources-guide.md](sources-guide.md#4-test-and-fix-a-source), with their output. The `.zmp` messages are in
 [sources-guide-zmp.md](sources-guide-zmp.md#troubleshooting).
+
+**`warning: Skipped unknown key "extension" in map misspelt.source.json`**
+The source loaded, but the program does not read this key. A misspelt key: fix its name (here `ext`). A key from a later version of the program: update the program, or ignore the warning.
 
 **`warning: There is an error "guid": must be a GUID in braces {8-4-4-4-12} in map g.source.json`**
 The `guid` value is not a GUID. Make one with `uuidgen`. In a `.zmp` the same error reads `Empty GUID`.

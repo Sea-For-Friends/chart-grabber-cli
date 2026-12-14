@@ -234,16 +234,19 @@ Test in three steps, from the cheapest. Each step tells you what the one before 
 **Step 1: is the file loaded?** `sources` lists every source that it understood. Section 1 shows the table. A file that
 the program cannot use is named in a warning. Each message below comes from a file in the folder `broken`.
 
-A misspelt key (`extension` for `ext`) stops that file from loading. The message names the key:
+A key that the program does not know (here `extension`, a misspelt `ext`) is skipped. The file loads, the source is listed, and
+one warning names the skipped key:
 
 ```
 $ chart-grabber-cli sources --maps=broken/unknown-key
-warning: There is an error "extension": unknown key in map misspelt.source.json
-error: no map source loaded from …/broken/unknown-key: Unable to load map(s)! Aborting...
+warning: Skipped unknown key "extension" in map misspelt.source.json
+                                  GUID  kind          name  content type  EPSG  cache  verdict
+{7E1D0A00-3C5B-4F21-9A60-000000000025}   map  Misspelt key     image/png  3857      0       ok
 ```
 
-The exit code is 3, because no source loaded. A missing required key says `"ext": missing required key`. A value of the wrong
-type says `must be a string` or the like.
+The exit code is 0. The program did not read `extension`, so fix the name: a source with a misspelt required key is refused
+with `"ext": missing required key`. A key that differs from a known key only in letter case, such as `maxzoom` for `maxZoom`,
+stops the file: `"maxzoom": unknown key; the key is spelt "maxZoom"`. A value of the wrong type says `must be a string` or the like.
 
 Two files with one GUID: one stays, one is left out, and a warning names both files. The program does not stop. Give each file
 its own GUID.

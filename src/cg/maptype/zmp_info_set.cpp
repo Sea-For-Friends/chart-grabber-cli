@@ -48,7 +48,8 @@ ZmpInfoSet::ZmpInfoSet(const ZmpConfig& zmpConfig, const core::ILanguageManager&
                        const core::ContentTypeRegistry& contentTypes,
                        const vector::IAppearanceOfMarkFactory& appearanceOfMarkFactory,
                        const vector::MarkPictureListPtr& markPictureList, const QString& rootFolder,
-                       const QStringList& relativeNames, const ZmpErrorSink& showError) {
+                       const QStringList& relativeNames, const ZmpErrorSink& showError,
+                       const ZmpErrorSink& showWarning) {
     // :130-135
     std::vector<QString> names;
     for (const QString& name : relativeNames) {
@@ -67,6 +68,7 @@ ZmpInfoSet::ZmpInfoSet(const ZmpConfig& zmpConfig, const core::ILanguageManager&
         // Every failure of this block is shown and skips the ZMP (:178-183).
         QString error;
         IZmpInfoPtr zmp;
+        QStringList skippedKeys; // of a *.source.json that loaded
         try {
             core::IConfigProviderPtr container;
             std::shared_ptr<core::ConfigProviderZip> zip;
@@ -79,6 +81,7 @@ ZmpInfoSet::ZmpInfoSet(const ZmpConfig& zmpConfig, const core::ILanguageManager&
                                                  .toStdString());
                 }
                 container = *loaded;
+                skippedKeys = (*loaded)->skippedKeys();
             } else if (QFileInfo(fullFileName).isFile()) { // FileExists: false for a directory (:141)
                 auto opened = core::ConfigProviderZip::open(fullFileName);
                 if (!opened) {
@@ -134,6 +137,17 @@ ZmpInfoSet::ZmpInfoSet(const ZmpConfig& zmpConfig, const core::ILanguageManager&
         byGuid_.insert(zmp->guid(), zmp);
         guids_.push_back(zmp->guid());
         ++zmpCount;
+        if (!skippedKeys.isEmpty()) { // NEW: not a rejection, so after the file is appended
+            const QString warning =
+                (skippedKeys.size() == 1 ? QStringLiteral("Skipped unknown key %1 in map %2")
+                                         : QStringLiteral("Skipped unknown keys %1 in map %2"))
+                    .arg(skippedKeyList(skippedKeys), name);
+            if (showWarning) {
+                showWarning(warning);
+            } else {
+                qCWarning(logMapType).noquote() << warning;
+            }
+        }
     }
     // :190-213 -- the 32 reserved proxy slots belong to the offline-map proxies. Not ported: they
     // are appended here, their pnum continues at zmpCount.

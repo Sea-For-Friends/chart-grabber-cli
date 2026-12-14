@@ -311,6 +311,62 @@ protected:
     HttpTestServer server_;
 };
 
+// A job file with keys and sections this version does not know: one warning, the command runs.
+TEST_F(CliEndToEnd, T0530_JobFileWithUnknownKeysWarnsOnceAndRuns) {
+    const QString file = root_.filePath(u"run-1.conf"_s);
+    {
+        QFile f(file);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write("[Job]\nSource=Template Map\nBBox=10,30,100,60\nZooms=1-3\nBounds=1\n[Plugin]\nA=1\n");
+    }
+    const QStringList args = QStringList{u"estimate"_s, u"--job"_s, file} + common();
+    const Captured c = runCapture(args);
+    ASSERT_EQ(c.rc, 0) << qPrintable(c.err);
+    EXPECT_EQ(c.err.trimmed(),
+              u"warning: Skipped unknown keys \"[Job] Bounds\", \"[Plugin]\" in job file "_s + file)
+        << qPrintable(c.err);
+    EXPECT_FALSE(c.out.contains(u"Skipped"_s));
+    const Captured quiet = runCapture(args + QStringList{u"-q"_s});
+    EXPECT_EQ(quiet.rc, 0);
+    EXPECT_FALSE(quiet.err.contains(u"Skipped"_s)) << qPrintable(quiet.err);
+
+    QByteArray many = "[Job]\nSource=Template Map\nBBox=10,30,100,60\nZooms=1-3\n";
+    for (int i = 1; i <= 12; ++i) {
+        many += "K" + QByteArray::number(i).rightJustified(2, '0') + "=1\n";
+    }
+    const QString big = root_.filePath(u"many.conf"_s);
+    {
+        QFile f(big);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write(many);
+    }
+    const Captured c12 = runCapture(QStringList{u"estimate"_s, u"--job"_s, big} + common());
+    ASSERT_EQ(c12.rc, 0) << qPrintable(c12.err);
+    EXPECT_EQ(c12.err.count(u"Skipped"_s), 1);
+    EXPECT_TRUE(c12.err.contains(u"\"[Job] K10\", and 2 more in job file "_s)) << qPrintable(c12.err);
+}
+
+// A *.source.json with keys this version does not know: loads, one warning, however many workers.
+TEST_F(CliEndToEnd, T0530_JsonSourceWithUnknownKeysWarnsOnceAndDownloads) {
+    servePyramid();
+    {
+        QFile f(maps() + u"/pyr.source.json"_s);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write(R"({"format":1,"guid":"{AB0000F9-0000-0000-0000-0000000000F9}","name":"Json Pyramid",
+                    "url":"http://127.0.0.1:)" +
+                QByteArray::number(server_.port()) +
+                R"(/{z}/{x}/{y}.png","contentType":"image/png","ext":".png","nameInCache":"json_pyr",
+                    "bounds":[0,0,1,1],"tileSize":256})");
+    }
+    const Captured c = runCapture(job(u"download"_s, u"Json Pyramid"_s, {u"--threads"_s, u"4"_s}));
+    ASSERT_EQ(c.rc, 0) << qPrintable(c.err);
+    EXPECT_EQ(c.err.count(u"Skipped"_s), 1) << qPrintable(c.err);
+    EXPECT_TRUE(
+        c.err.contains(u"warning: Skipped unknown keys \"bounds\", \"tileSize\" in map pyr.source.json"_s))
+        << qPrintable(c.err);
+    EXPECT_EQ(requested(), areaPaths());
+}
+
 // `run`, base map, rectangle, zooms 1-3.
 TEST_F(CliEndToEnd, RunBaseMapDownloadsEachTileOnceAndExportsThem) {
     servePyramid();
