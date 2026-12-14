@@ -13,9 +13,11 @@
 
 #include <gtest/gtest.h>
 
+using cg::core::platform::DurableFileOps;
 using cg::core::platform::nativePath;
 using cg::core::platform::renamePath;
 using cg::core::platform::replaceFile;
+using cg::core::platform::replaceFileDurably;
 
 namespace {
 
@@ -110,4 +112,51 @@ TEST(FileOps, RenamePathFailsOnWindowsWhenTheTargetExists) {
 TEST(FileOps, NativePathKeepsNonAsciiCharacters) {
     const std::filesystem::path path = nativePath(QStringLiteral("C:/x/") + kName);
     EXPECT_EQ(QString::fromStdU16String(path.filename().u16string()), kName);
+}
+
+TEST(FileOps, SyncFileSucceedsOnAnExistingFileAndFailsOnAMissingOne) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString f = QDir(dir.path()).filePath(kName);
+    writeFile(f, "x");
+    EXPECT_FALSE(cg::core::platform::syncFile(f));
+    EXPECT_TRUE(static_cast<bool>(cg::core::platform::syncFile(f + QStringLiteral(".none"))));
+    cg::core::platform::syncDirectoryOf(f); // no result to check; must not crash
+}
+
+TEST(FileOps, ReplaceFileDurablyFlushesThenRenamesThenSyncsTheDirectory) {
+    QStringList steps;
+    DurableFileOps ops;
+    ops.syncFile = [&](const QString&) {
+        steps << QStringLiteral("sync");
+        return std::error_code();
+    };
+    ops.replaceFile = [&](const QString&, const QString&) {
+        steps << QStringLiteral("rename");
+        return std::error_code();
+    };
+    ops.syncDirectoryOf = [&](const QString&) { steps << QStringLiteral("dir"); };
+    EXPECT_FALSE(replaceFileDurably(QStringLiteral("a"), QStringLiteral("b"), ops));
+    EXPECT_EQ(steps, (QStringList{QStringLiteral("sync"), QStringLiteral("rename"), QStringLiteral("dir")}));
+}
+
+TEST(FileOps, ReplaceFileDurablyStopsAtAFailedFlushOrRename) {
+    QStringList steps;
+    DurableFileOps ops;
+    ops.syncFile = [&](const QString&) {
+        steps << QStringLiteral("sync");
+        return std::make_error_code(std::errc::io_error);
+    };
+    ops.replaceFile = [&](const QString&, const QString&) {
+        steps << QStringLiteral("rename");
+        return std::make_error_code(std::errc::permission_denied);
+    };
+    ops.syncDirectoryOf = [&](const QString&) { steps << QStringLiteral("dir"); };
+    EXPECT_EQ(replaceFileDurably(QStringLiteral("a"), QStringLiteral("b"), ops),
+              std::make_error_code(std::errc::io_error));
+    EXPECT_EQ(steps, QStringList{QStringLiteral("sync")});
+    steps.clear();
+    ops.syncFile = [&](const QString&) { return std::error_code(); };
+    EXPECT_TRUE(static_cast<bool>(replaceFileDurably(QStringLiteral("a"), QStringLiteral("b"), ops)));
+    EXPECT_EQ(steps, QStringList{QStringLiteral("rename")});
 }

@@ -156,7 +156,8 @@ core::Result<void> writeCentreInsideArea(const QString& part, const geo::Geometr
 
 ExportResult exportSource(const ResolvedSource& source, const Job& job,
                           const std::shared_ptr<const geo::IGeometryLonLatPolygon>& area, AppContext& app,
-                          Console& console, const std::stop_token& termination) {
+                          Console& console, const std::stop_token& termination,
+                          const core::platform::DurableFileOps& fileOps) {
     // 1. the parameters of the frame's controls
     region::ExportMbtilesParams params;
     (source.asOverlay ? params.overlay : params.map) = source.map;
@@ -291,11 +292,19 @@ ExportResult exportSource(const ResolvedSource& source, const Job& job,
         return failed(part, ExportOutcome::Failed,
                       QCoreApplication::translate("cg::app", "the file %1 exists").arg(source.outFile));
     }
-    if (const std::error_code ec = core::platform::replaceFile(part, source.outFile)) {
+    // The last connection to the part file is closed: flush it, rename, then sync the directory. A failed
+    // flush leaves the old file as it is.
+    if (const std::error_code flushed = fileOps.syncFile(part)) {
+        return failed(part, ExportOutcome::Failed,
+                      QCoreApplication::translate("cg::app", "cannot write %1 to the storage: %2")
+                          .arg(part, QString::fromStdString(flushed.message())));
+    }
+    if (const std::error_code ec = fileOps.replaceFile(part, source.outFile)) {
         return failed(
             part, ExportOutcome::Failed,
             QCoreApplication::translate("cg::app", "cannot rename %1 to %2").arg(part, source.outFile));
     }
+    fileOps.syncDirectoryOf(source.outFile);
     ExportResult r;
     r.outcome = ExportOutcome::Written;
     r.tiles = *count;

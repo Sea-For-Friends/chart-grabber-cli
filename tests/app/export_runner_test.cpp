@@ -316,13 +316,14 @@ protected:
 
     ExportResult run(const ResolvedSource& s, const Job& j, std::stop_token term = {},
                      std::shared_ptr<const geo::IGeometryLonLatPolygon> where = nullptr,
-                     bool overwrite = false) {
+                     bool overwrite = false,
+                     const core::platform::DurableFileOps& fileOps = core::platform::systemFileOps()) {
         Job j2 = j;
         j2.overwrite = j.overwrite || overwrite;
         Stream out;
         Stream err;
         Console console(0, true, out.get(), err.get());
-        auto r = app::exportSource(s, j2, where ? where : area(), *app_, console, term);
+        auto r = app::exportSource(s, j2, where ? where : area(), *app_, console, term, fileOps);
         EXPECT_EQ(out.text(), QByteArray()); // the runner prints nothing on stdout
         return r;
     }
@@ -558,6 +559,58 @@ TEST_F(ExportRunnerTest, WithOverwriteTheRenameReplacesTheOldFileAndLeavesNoPart
     ASSERT_EQ(r.outcome, ExportOutcome::Written) << qPrintable(r.error);
     EXPECT_NE(readFile(out_), QByteArray("OLD"));
     EXPECT_EQ(files(), QStringList{QStringLiteral("o.mbtiles")});
+}
+
+// The finished file is flushed, then renamed, then the directory is synced; the flush sees the .part file
+// and the directory sync the final name.
+TEST_F(ExportRunnerTest, T0526_TheFileIsFlushedThenRenamedThenTheDirectoryIsSynced) {
+    for (const bool overlay : {false, true}) {
+        SCOPED_TRACE(overlay);
+        QFile::remove(out_);
+        QStringList steps;
+        core::platform::DurableFileOps ops;
+        ops.syncFile = [&](const QString& p) {
+            steps << QStringLiteral("sync ") + QFileInfo(p).fileName() +
+                         (QFile::exists(p) ? QStringLiteral(" present") : QStringLiteral(" missing"));
+            return core::platform::syncFile(p);
+        };
+        ops.replaceFile = [&](const QString& a, const QString& b) {
+            steps << QStringLiteral("rename");
+            return core::platform::replaceFile(a, b);
+        };
+        ops.syncDirectoryOf = [&](const QString& p) {
+            steps << QStringLiteral("dir ") + QFileInfo(p).fileName() +
+                         (QFile::exists(p) ? QStringLiteral(" present") : QStringLiteral(" missing"));
+        };
+        const ExportResult r = run(source(makeMap({{1, 1}}), overlay), job(), {}, nullptr, false, ops);
+        ASSERT_EQ(r.outcome, ExportOutcome::Written) << qPrintable(r.error);
+        EXPECT_EQ(steps, (QStringList{QStringLiteral("sync o.mbtiles.part present"), QStringLiteral("rename"),
+                                      QStringLiteral("dir o.mbtiles present")}));
+    }
+}
+
+// A failed flush fails the export, removes the .part file and keeps the old file; base and overlay.
+TEST_F(ExportRunnerTest, T0526_AFailedFlushKeepsTheOldFileAndRemovesThePart) {
+    for (const bool overlay : {false, true}) {
+        SCOPED_TRACE(overlay);
+        writeFile(out_, "OLD");
+        bool renamed = false;
+        core::platform::DurableFileOps ops;
+        ops.syncFile = [](const QString&) { return std::make_error_code(std::errc::io_error); };
+        ops.replaceFile = [&](const QString& a, const QString& b) {
+            renamed = true;
+            return core::platform::replaceFile(a, b);
+        };
+        ops.syncDirectoryOf = [](const QString&) {};
+        Job j = job();
+        j.overwrite = true;
+        const ExportResult r = run(source(makeMap({{1, 1}}), overlay), j, {}, nullptr, false, ops);
+        EXPECT_EQ(r.outcome, ExportOutcome::Failed);
+        EXPECT_FALSE(r.error.isEmpty());
+        EXPECT_FALSE(renamed);
+        EXPECT_EQ(readFile(out_), QByteArray("OLD"));
+        EXPECT_EQ(files(), QStringList{QStringLiteral("o.mbtiles")});
+    }
 }
 
 // Caller contract: a bare relative out name (`--out o.mbtiles`) is made absolute.
