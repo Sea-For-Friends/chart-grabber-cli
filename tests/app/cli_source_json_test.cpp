@@ -93,7 +93,7 @@ TEST(CliSourceJson, ABrokenJsonSourceIsReportedLikeABrokenZmpAndTheRestIsListed)
     copyFixture(u"ex63.source.json"_s, maps + u"/ok.source.json"_s);
     QFile bad(maps + u"/bad.source.json"_s);
     ASSERT_TRUE(bad.open(QIODevice::WriteOnly));
-    bad.write(R"({"format":1,"colour":"red"})");
+    bad.write(R"({"format":1,"colour":"red"})"); // no guid: the file is refused
     bad.close();
     const Captured json = runCapture(QStringList{u"sources"_s} + commonArgs(tmp.path()));
     // the same report for a ZMP that breaks a rule of its own (no GUID)
@@ -112,12 +112,49 @@ TEST(CliSourceJson, ABrokenJsonSourceIsReportedLikeABrokenZmpAndTheRestIsListed)
     EXPECT_EQ(json.rc, zmp.rc);
     EXPECT_TRUE(json.err.contains(u"There is an error "_s)) << qPrintable(json.err);
     EXPECT_TRUE(json.err.contains(u" in map bad.source.json"_s)) << qPrintable(json.err);
-    EXPECT_TRUE(json.err.contains(u"colour"_s)) << qPrintable(json.err);
+    EXPECT_TRUE(json.err.contains(u"guid"_s)) << qPrintable(json.err);
+    EXPECT_FALSE(json.err.contains(u"Skipped"_s)) << qPrintable(json.err);
     EXPECT_TRUE(zmp.err.contains(u"There is an error "_s)) << qPrintable(zmp.err);
     EXPECT_TRUE(zmp.err.contains(u" in map bad.zmp"_s)) << qPrintable(zmp.err);
     const QStringList r = rows(json.out);
     ASSERT_EQ(r.size(), 2) << qPrintable(json.out);
     EXPECT_TRUE(r[1].contains(u"OpenTopoMap"_s)) << qPrintable(r[1]);
+}
+
+TEST(CliSourceJson, T0530_UnknownKeysAreSkippedWithOneWarning) {
+    cg::maptype::test::ensureGuiApp();
+    QTemporaryDir tmp;
+    const QString maps = tmp.filePath(u"Maps"_s);
+    ASSERT_TRUE(QDir().mkpath(maps));
+    QByteArray text = readFile(cg::maptype::test::fixtureDir() + u"/maptype/json/ex63.source.json"_s);
+    const qsizetype close = text.lastIndexOf('}');
+    ASSERT_GT(close, 0);
+    text.insert(close, ",\"bounds\":[0,0,1,1],\"tileSize\":256");
+    QFile f(maps + u"/ok.source.json"_s);
+    ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+    f.write(text);
+    f.close();
+    const QString warning = u"warning: Skipped unknown keys \"bounds\", \"tileSize\" in map ok.source.json"_s;
+
+    const Captured plain = runCapture(QStringList{u"sources"_s} + commonArgs(tmp.path()));
+    EXPECT_EQ(plain.rc, 0);
+    EXPECT_EQ(plain.err.trimmed(), warning) << qPrintable(plain.err);
+    ASSERT_EQ(rows(plain.out).size(), 2) << qPrintable(plain.out);
+    EXPECT_TRUE(rows(plain.out)[1].contains(u"OpenTopoMap"_s));
+
+    const Captured tsv = runCapture(QStringList{u"sources"_s, u"--format=tsv"_s} + commonArgs(tmp.path()));
+    EXPECT_EQ(tsv.rc, 0);
+    EXPECT_EQ(tsv.err.trimmed(), warning) << qPrintable(tsv.err);
+    EXPECT_FALSE(tsv.out.contains(u"Skipped"_s));
+
+    const Captured quiet = runCapture(QStringList{u"sources"_s, u"-q"_s} + commonArgs(tmp.path()));
+    EXPECT_EQ(quiet.rc, 0);
+    EXPECT_FALSE(quiet.err.contains(u"Skipped"_s)) << qPrintable(quiet.err);
+
+    const Captured verbose = runCapture(QStringList{u"sources"_s, u"-v"_s} + commonArgs(tmp.path()));
+    EXPECT_EQ(verbose.rc, 0);
+    EXPECT_TRUE(verbose.err.contains(warning)) << qPrintable(verbose.err);
+    EXPECT_TRUE(verbose.err.contains(u"0 ZMP files failed"_s)) << qPrintable(verbose.err);
 }
 
 } // namespace

@@ -209,6 +209,14 @@ core::Result<std::unique_ptr<AppContext>> AppContext::create(const AppOptions& o
     // folders; legacy reads one configured directory (u_GlobalConfig.pas:230-231); a deviation
     // from legacy.
     const auto showError = [&c](const QString& message) { c.report(message); };
+    // a skipped key is not a load error and is not counted
+    const auto showWarning = [&c](const QString& message) {
+        if (c.warn_) {
+            c.warn_(message);
+        } else {
+            qCWarning(logApp).noquote() << message;
+        }
+    };
     // the same folder twice counts once, at the position of its LAST occurrence
     const auto folderKey = [](const QString& dir) {
         const QFileInfo info(dir);
@@ -232,7 +240,7 @@ core::Result<std::unique_ptr<AppContext>> AppContext::create(const AppOptions& o
         }
         sets.push_back(std::make_unique<maptype::ZmpInfoSet>(
             *c.zmpConfig_, *c.languages_, *c.projectionSets_, *c.types_, appearanceOfMarkFactory, nullptr,
-            dir, info.isDir() ? maptype::zmpFileNames(dir) : QStringList(), showError));
+            dir, info.isDir() ? maptype::zmpFileNames(dir) : QStringList(), showError, showWarning));
         folders.push_back({dir, sets.back().get()});
     }
     // through warn_, not report: a replaced definition is not a load error and is not counted

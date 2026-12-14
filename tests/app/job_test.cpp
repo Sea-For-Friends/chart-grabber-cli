@@ -491,14 +491,15 @@ TEST(JobErrors, JobFileThatDoesNotExist) {
 TEST(JobErrors, JobFile) {
     TempDir tmp;
     const QString jobKey = tmp.write(QStringLiteral("a.ini"), "[Job]\nSource=s\nBogusKey=1\n");
-    expectUsageError({"sources", "--job", jobKey},
-                     QStringLiteral("unknown key \"BogusKey\" in [Job] of ") + jobKey);
+    EXPECT_EQ(mustParse({"sources", "--job", jobKey}).jobFileSkipped,
+              QStringList{QStringLiteral("[Job] BogusKey")});
     const QString dlKey = tmp.write(QStringLiteral("b.ini"), "[Download]\nWorkers=1\n");
-    expectUsageError({"sources", "--job", dlKey},
-                     QStringLiteral("unknown key \"Workers\" in [Download] of ") + dlKey);
-    // A key of [Download] in [Job] is unknown too.
+    EXPECT_EQ(mustParse({"sources", "--job", dlKey}).jobFileSkipped,
+              QStringList{QStringLiteral("[Download] Workers")});
+    // A key of [Download] in [Job] stays an error: skipping it would drop a setting.
     const QString wrong = tmp.write(QStringLiteral("c.ini"), "[Job]\nThreads=2\n");
-    expectUsageError({"sources", "--job", wrong}, "unknown key \"Threads\" in [Job]");
+    expectUsageError({"sources", "--job", wrong},
+                     QStringLiteral("key \"Threads\" belongs in [Download], not in [Job] of ") + wrong);
     const QString twoAreas =
         tmp.write(QStringLiteral("d.ini"), "[Job]\nSource=s\nBBox=1,2,3,4\nPolygon=a.hlg\n");
     {
@@ -517,6 +518,31 @@ TEST(JobErrors, JobFile) {
     expectUsageError({"estimate", "--job", noArea}, "--bbox");
     // ... and a flag completes it.
     EXPECT_EQ(mustParse({"estimate", "--job", noArea, "--bbox=1,2,3,4"}).areaKind, AreaKind::BBox);
+}
+
+TEST(JobFile, T0530_JobFileSkipsUnknownKeysAndSections) {
+    TempDir tmp;
+    const QString file = tmp.write(QStringLiteral("a.ini"),
+                                   "[Job]\nSource=s\nbounds=1\n#x=2\n[Download]\nThreads=2\nRateLimit=5\n"
+                                   "[Plugin]\nA=1\n[extra]\n[Job]\nZzz=1\n");
+    const Job job = mustParse({"sources", "--job", file});
+    EXPECT_EQ(job.threads, 2);
+    EXPECT_EQ(job.jobFile, file);
+    EXPECT_EQ(job.jobFileSkipped, (QStringList{QStringLiteral("[Job] bounds"), QStringLiteral("[Job] #x"),
+                                               QStringLiteral("[Download] RateLimit"),
+                                               QStringLiteral("[Plugin]"), QStringLiteral("[extra]")}));
+    // INI keys are case-insensitive: threads= is Threads
+    const QString lower = tmp.write(QStringLiteral("b.ini"), "[Download]\nthreads=3\n");
+    const Job lowered = mustParse({"sources", "--job", lower});
+    EXPECT_EQ(lowered.threads, 3);
+    EXPECT_TRUE(lowered.jobFileSkipped.isEmpty());
+    // a wrong value of a known key stays an error, also with skipped keys in the file
+    const QString bad = tmp.write(QStringLiteral("c.ini"), "[Download]\nThreads=abc\nbounds=1\n");
+    expectUsageError({"sources", "--job", bad}, "--threads");
+    expectUsageError({"sources", "--job", bad}, "Threads");
+    // an unknown command-line option stays an error
+    expectUsageError({"sources", "--job", file, "--bogus"}, "bogus");
+    EXPECT_TRUE(mustParse({"sources"}).jobFile.isEmpty());
 }
 
 // ---- Help / version / verbosity ----
@@ -707,10 +733,10 @@ TEST(JobMaps, UserMapsOptionAndJobKeyAreUnknown) {
     expectUsageError({"sources", "--user-maps", "X"}, u"user-maps"_s);
     const TempDir tmp;
     const QString file = tmp.write(u"j.ini"_s, "[Job]\r\nUserMaps=X\r\n");
-    expectUsageError({"sources", "--job", file}, u"unknown key \"UserMaps\" in [Job] of "_s + file);
+    EXPECT_EQ(mustParse({"sources", "--job", file}).jobFileSkipped, QStringList{u"[Job] UserMaps"_s});
     // --maps is not a job-file key either
     const QString maps = tmp.write(u"m.ini"_s, "[Job]\r\nMaps=X\r\n");
-    expectUsageError({"sources", "--job", maps}, u"unknown key \"Maps\" in [Job] of "_s + maps);
+    EXPECT_EQ(mustParse({"sources", "--job", maps}).jobFileSkipped, QStringList{u"[Job] Maps"_s});
 }
 
 TEST(JobMaps, HelpDescribesMapsAndSaysSourcesAreNotBuiltIn) {

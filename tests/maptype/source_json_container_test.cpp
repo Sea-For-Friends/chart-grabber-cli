@@ -456,9 +456,8 @@ struct BadCase {
 
 TEST(SourceJsonRules, EachViolationIsAnErrorThatNamesTheKey) {
     const std::vector<BadCase> table = {
-        // unknown key
-        {u"colour"_s, u"1"_s, u"colour"_s},
-        {u"Name"_s, u"\"x\""_s, u"Name"_s}, // keys are case-sensitive
+        // a letter-case variant of a known key
+        {u"Name"_s, u"\"x\""_s, u"Name"_s},
         // format
         {u"format"_s, u""_s, u"format"_s},
         {u"format"_s, u"2"_s, u"format"_s},
@@ -535,11 +534,11 @@ TEST(SourceJsonRules, EachViolationIsAnErrorThatNamesTheKey) {
         // crop needs all four integers
         {u"crop"_s, u"{\"left\":1,\"top\":2,\"right\":3}"_s, u"crop"_s},
         {u"crop"_s, u"{\"left\":1,\"top\":2,\"right\":3,\"bottom\":\"4\"}"_s, u"crop"_s},
-        {u"crop"_s, u"{\"left\":1,\"top\":2,\"right\":3,\"bottom\":4,\"extra\":5}"_s, u"crop"_s},
+        {u"crop"_s, u"{\"left\":1,\"top\":2,\"right\":3,\"extra\":5}"_s, u"crop"_s},
         // snapshot
         {u"snapshot"_s, u"{\"index\":\"http://i\"}"_s, u"type"_s},
         {u"snapshot"_s, u"{\"type\":\"t\"}"_s, u"index"_s},
-        {u"snapshot"_s, u"{\"index\":\"u\",\"type\":\"t\",\"bogus\":\"x\"}"_s, u"bogus"_s},
+        {u"snapshot"_s, u"{\"index\":\"u\",\"bogus\":1}"_s, u"snapshot.type"_s},
         {u"snapshot"_s, u"{\"index\":5,\"type\":\"t\"}"_s, u"index"_s},
         // The full dotted names (QString + QStringView rewrite)
         {u"snapshot"_s, u"{\"index\":\"u\"}"_s, u"snapshot.type"_s},
@@ -548,6 +547,7 @@ TEST(SourceJsonRules, EachViolationIsAnErrorThatNamesTheKey) {
         {u"snapshot"_s, u"{\"index\":\"u\",\"type\":\"t\",\"pick\":true}"_s, u"snapshot.pick"_s},
         // script: exactly one of file / code, a safe relative path, a readable file
         {u"script"_s, u"{}"_s, u"script"_s},
+        {u"script"_s, u"{\"note\":1}"_s, u"script"_s},
         {u"script"_s, u"{\"file\":\"a.js\",\"code\":\"x\"}"_s, u"script"_s},
         {u"script"_s, u"{\"code\":5}"_s, u"code"_s},
         {u"script"_s, u"{\"file\":5}"_s, u"file"_s},
@@ -706,13 +706,13 @@ TEST(SourceJsonSet, BadFilesAreReportedLikeABrokenZmpAndOnlyTheyAreSkipped) {
     const Env env;
     QTemporaryDir tmp;
     writeFile(tmp.filePath(u"good.source.json"_s), readFile(jsonDir() + u"/ex63.source.json"_s));
-    writeFile(tmp.filePath(u"bad1.source.json"_s), withKey(u"colour"_s, u"1"_s));
+    writeFile(tmp.filePath(u"bad1.source.json"_s), withKey(u"Ext"_s, u"\".png\""_s));
     writeFile(tmp.filePath(u"sub/bad2.source.json"_s), withKey(u"guid"_s, u"\"nope\""_s));
     writeFile(tmp.filePath(u"bad3.source.json"_s), withKey(u"script"_s, u"{\"file\":\"../x.js\"}"_s));
     writeFile(tmp.filePath(u"bad4.source.json"_s), "{ not json");
     const QString names[] = {u"bad1.source.json"_s, u"sub/bad2.source.json"_s, u"bad3.source.json"_s,
                              u"bad4.source.json"_s};
-    const QString keys[] = {u"colour"_s, u"guid"_s, u"script.file"_s, QString()};
+    const QString keys[] = {u"Ext"_s, u"guid"_s, u"script.file"_s, QString()};
     QStringList errors;
     const auto set = env.loadAll(tmp.path(), errors);
     ASSERT_EQ(errors.size(), 4) << errors.join(u"\n"_s).toStdString();
@@ -765,3 +765,197 @@ TEST(SourceJsonSet, DuplicateGuidWithAZmpOrAnotherJsonIsTheSameGuidReport) {
 }
 
 } // namespace
+
+// --- skipped keys
+
+// [PARAMS] of a parsed source as a sorted list of "key=value".
+QStringList paramsList(const SourceJsonContainer& c) {
+    QStringList out;
+    const IConfigProviderPtr p = paramsOf(c);
+    for (const QString& key : p->valueNames()) {
+        out.append(key + u"="_s + p->readString(key));
+    }
+    out.sort();
+    return out;
+}
+
+QByteArray baseWith(const QJsonObject& extra) {
+    QJsonObject o = baseObject();
+    for (auto it = extra.begin(); it != extra.end(); ++it) {
+        o.insert(it.key(), it.value());
+    }
+    return QJsonDocument(o).toJson();
+}
+
+QByteArray baseWithText(const QString& members) { // members: JSON text of extra members, "\"k\":v,..."
+    QByteArray base = QJsonDocument(baseObject()).toJson(QJsonDocument::Compact);
+    base.chop(1);
+    return base + "," + members.toUtf8() + "}";
+}
+
+TEST(SourceJsonSkipped, T0530_UnknownTopLevelKeysAreSkippedAndListedSorted) {
+    const auto plain = mustParse(QJsonDocument(baseObject()).toJson());
+    const auto c = mustParse(baseWithText(u"\"tileSize\":256,\"bounds\":[1,2,3,4],\"a\":null"_s));
+    ASSERT_TRUE(plain && c);
+    EXPECT_EQ(c->skippedKeys(), (QStringList{u"a"_s, u"bounds"_s, u"tileSize"_s}));
+    EXPECT_TRUE(plain->skippedKeys().isEmpty());
+    EXPECT_EQ(paramsList(*c), paramsList(*plain));
+}
+
+TEST(SourceJsonSkipped, T0530_TheValueOfASkippedKeyIsNotInspected) {
+    for (const QString& value : {u"{\"x\":{\"y\":[1,{\"z\":\"\\u0000\"}]}}"_s, u"\"str\""_s, u"true"_s,
+                                 u"-1.5"_s, u"[]"_s, u"null"_s}) {
+        const auto c = mustParse(baseWithText(u"\"future\":"_s + value));
+        ASSERT_TRUE(c) << value.toStdString();
+        EXPECT_EQ(c->skippedKeys(), QStringList{u"future"_s});
+    }
+}
+
+TEST(SourceJsonSkipped, T0530_UnknownMembersOfSnapshotCropScriptAreSkippedWithTheirPath) {
+    const auto c =
+        mustParse(baseWithText(u"\"snapshot\":{\"index\":\"u\",\"type\":\"t\",\"bogus\":\"x\"},"
+                               u"\"crop\":{\"left\":1,\"top\":2,\"right\":3,\"bottom\":4,\"extra\":5},"
+                               u"\"script\":{\"code\":\"function getUrl(){}\",\"note\":\"x\"}"_s));
+    ASSERT_TRUE(c);
+    EXPECT_EQ(c->skippedKeys(), (QStringList{u"crop.extra"_s, u"script.note"_s, u"snapshot.bogus"_s}));
+    const IConfigProviderPtr params = paramsOf(*c);
+    EXPECT_EQ(params->readString(u"TileRLeft"), u"1"_s);
+    EXPECT_EQ(params->readString(u"TileRBottom"), u"4"_s);
+    EXPECT_EQ(params->readString(u"SnapshotIndex"), u"u"_s);
+    EXPECT_EQ(c->binary(u"GetUrlScript.js"), QByteArray("function getUrl(){}"));
+}
+
+TEST(SourceJsonSkipped, T0530_ACaseVariantOfAKnownKeyIsAnError) {
+    struct Row {
+        QString members, text;
+    };
+    const Row table[] = {
+        {u"\"Name\":\"x\""_s, u"\"Name\": unknown key; the key is spelt \"name\""_s},
+        {u"\"maxzoom\":5"_s, u"\"maxzoom\": unknown key; the key is spelt \"maxZoom\""_s},
+        {u"\"NameInCache\":\"x\""_s, u"\"NameInCache\": unknown key; the key is spelt \"nameInCache\""_s},
+        {u"\"snapshot\":{\"index\":\"u\",\"type\":\"t\",\"Index\":\"v\"}"_s,
+         u"\"snapshot.Index\": unknown key; the key is spelt \"index\""_s},
+        {u"\"crop\":{\"left\":1,\"top\":2,\"right\":3,\"bottom\":4,\"Left\":5}"_s,
+         u"\"crop.Left\": unknown key; the key is spelt \"left\""_s},
+        {u"\"script\":{\"code\":\"x\",\"File\":\"a.js\"}"_s,
+         u"\"script.File\": unknown key; the key is spelt \"file\""_s},
+    };
+    for (const Row& row : table) {
+        const auto parsed = SourceJsonContainer::parse(baseWithText(row.members), {});
+        ASSERT_FALSE(parsed.has_value()) << row.members.toStdString();
+        EXPECT_EQ(parsed.error().what(), row.text);
+    }
+}
+
+TEST(SourceJsonSkipped, T0530_SkippedKeyListCapsAndCleans) {
+    using cg::maptype::skippedKeyList;
+    EXPECT_EQ(skippedKeyList({u"a"_s}), u"\"a\""_s);
+    EXPECT_EQ(skippedKeyList({u"q\"x"_s, u"l\nf"_s}), u"\"q?x\", \"l?f\""_s);
+    QStringList twelve;
+    for (int i = 1; i <= 12; ++i) {
+        twelve.append(u"k%1"_s.arg(i, 2, 10, QLatin1Char('0')));
+    }
+    const QString text = skippedKeyList(twelve);
+    EXPECT_TRUE(text.startsWith(u"\"k01\", \"k02\""_s));
+    EXPECT_TRUE(text.endsWith(u"\"k10\", and 2 more"_s)) << text.toStdString();
+    EXPECT_FALSE(text.contains(u"k11"_s));
+}
+
+namespace {
+// The set rig: a folder, files written, warnings and errors collected.
+struct SetRun {
+    QStringList errors, warnings;
+    std::unique_ptr<cg::maptype::ZmpInfoSet> set;
+};
+
+SetRun runSet(const Env& env, const QString& root) {
+    SetRun r;
+    r.set = std::make_unique<cg::maptype::ZmpInfoSet>(
+        env.zmpConfig, *env.languages, env.projections, cg::core::ContentTypeRegistry::standard(),
+        env.appearanceFactory, nullptr, root, zmpFileNames(root),
+        [&r](const QString& m) { r.errors.append(m); }, [&r](const QString& m) { r.warnings.append(m); });
+    return r;
+}
+
+QByteArray withGuid(const QString& members, const QString& guid) {
+    QJsonObject o = baseObject();
+    o.insert(u"guid"_s, guid);
+    QByteArray base = QJsonDocument(o).toJson(QJsonDocument::Compact);
+    base.chop(1);
+    return base + (members.isEmpty() ? QByteArray() : "," + members.toUtf8()) + "}";
+}
+} // namespace
+
+TEST(SourceJsonSkipped, T0530_ZmpInfoSetWarnsOncePerAcceptedFile) {
+    const Env env;
+    QTemporaryDir tmp;
+    const QString g1 = u"{11111111-2222-3333-4444-555555555501}"_s;
+    const QString g2 = u"{11111111-2222-3333-4444-555555555502}"_s;
+    const QString g3 = u"{11111111-2222-3333-4444-555555555503}"_s;
+    const QString g4 = u"{11111111-2222-3333-4444-555555555504}"_s;
+    writeFile(tmp.filePath(u"a.source.json"_s), withGuid(u"\"bounds\":[1]"_s, g1));
+    writeFile(
+        tmp.filePath(u"sub/b.source.json"_s),
+        withGuid(u"\"tileSize\":1,\"bounds\":2,\"snapshot\":{\"index\":\"u\",\"type\":\"t\",\"step\":3}"_s,
+                 g2));
+    writeFile(tmp.filePath(u"c.source.json"_s), withGuid(u"\"q\\\"x\":1,\"l\\nf\":2"_s, g3));
+    writeFile(tmp.filePath(u"d.source.json"_s), withGuid(u""_s, g4));
+    const SetRun r = runSet(env, tmp.path());
+    EXPECT_TRUE(r.errors.isEmpty()) << r.errors.join(u"\n"_s).toStdString();
+    EXPECT_EQ(r.set->guids().size(), 4u);
+    ASSERT_EQ(r.warnings.size(), 3) << r.warnings.join(u"\n"_s).toStdString();
+    EXPECT_EQ(r.warnings[0], u"Skipped unknown key \"bounds\" in map a.source.json"_s);
+    EXPECT_EQ(r.warnings[1], u"Skipped unknown keys \"l?f\", \"q?x\" in map c.source.json"_s);
+    EXPECT_EQ(r.warnings[2],
+              u"Skipped unknown keys \"bounds\", \"snapshot.step\", \"tileSize\" in map sub/b.source.json"_s);
+}
+
+TEST(SourceJsonSkipped, T0530_ZmpInfoSetCapsTheNamedKeysAtTen) {
+    const Env env;
+    QTemporaryDir tmp;
+    QStringList members;
+    for (int i = 1; i <= 12; ++i) {
+        members.append(u"\"k%1\":1"_s.arg(i, 2, 10, QLatin1Char('0')));
+    }
+    writeFile(tmp.filePath(u"a.source.json"_s),
+              withGuid(members.join(u","_s), u"{11111111-2222-3333-4444-555555555501}"_s));
+    const SetRun r = runSet(env, tmp.path());
+    ASSERT_EQ(r.warnings.size(), 1);
+    EXPECT_TRUE(r.warnings[0].contains(u"\"k10\", and 2 more in map a.source.json"_s))
+        << r.warnings[0].toStdString();
+    EXPECT_FALSE(r.warnings[0].contains(u"k11"_s));
+}
+
+TEST(SourceJsonSkipped, T0530_ARejectedFileGivesOnlyItsError) {
+    const Env env;
+    QTemporaryDir tmp;
+    const QString g1 = u"{11111111-2222-3333-4444-555555555501}"_s;
+    writeFile(tmp.filePath(u"a.source.json"_s), withGuid(u"\"bounds\":1"_s, g1));
+    writeFile(tmp.filePath(u"b.source.json"_s), withGuid(u"\"bounds\":1"_s, g1)); // same GUID as a
+    writeFile(tmp.filePath(u"c.source.json"_s),
+              withGuid(u"\"bounds\":1,\"maxzoom\":3"_s, u"{11111111-2222-3333-4444-555555555503}"_s));
+    const SetRun r = runSet(env, tmp.path());
+    ASSERT_EQ(r.errors.size(), 2) << r.errors.join(u"\n"_s).toStdString();
+    EXPECT_TRUE(r.errors[0].contains(u"have the same GUID"_s));
+    EXPECT_TRUE(r.errors[1].contains(u"unknown key; the key is spelt"_s));
+    ASSERT_EQ(r.warnings.size(), 1); // a only
+    EXPECT_TRUE(r.warnings[0].endsWith(u"in map a.source.json"_s));
+}
+
+TEST(SourceJsonSkipped, T0530_AZmpNeverWarnsAndNoSinkStillLoads) {
+    const Env env;
+    QTemporaryDir tmp;
+    QByteArray params = readFile(jsonDir() + u"/zmp/ex63.zmp/params.txt"_s);
+    params += "\r\nBogus=1\r\n";
+    writeFile(tmp.filePath(u"z.zmp/params.txt"_s), params);
+    writeFile(tmp.filePath(u"a.source.json"_s),
+              withGuid(u"\"bounds\":1"_s, u"{11111111-2222-3333-4444-555555555501}"_s));
+    SetRun r = runSet(env, tmp.path());
+    EXPECT_TRUE(r.errors.isEmpty()) << r.errors.join(u"\n"_s).toStdString();
+    EXPECT_EQ(r.set->guids().size(), 2u);
+    ASSERT_EQ(r.warnings.size(), 1);
+    EXPECT_TRUE(r.warnings[0].endsWith(u"a.source.json"_s));
+    QStringList errors;
+    const auto noSink = env.loadAll(tmp.path(), errors);
+    EXPECT_EQ(noSink->guids().size(), 2u);
+}

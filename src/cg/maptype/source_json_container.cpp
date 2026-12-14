@@ -133,6 +133,12 @@ public:
     [[nodiscard]] std::vector<QByteArray> takeSamples() { return std::move(samples_); }
     [[nodiscard]] const QByteArray& scriptText() const { return scriptText_; }
     [[nodiscard]] bool hasScript() const { return hasScript_; }
+    [[nodiscard]] QStringList skippedKeys() const {
+        QStringList sorted = skipped_;
+        std::ranges::sort(sorted,
+                          [](const QString& a, const QString& b) { return QString::compare(a, b) < 0; });
+        return sorted;
+    }
 
 private:
     void fail(const QString& key, const QString& what) {
@@ -144,6 +150,23 @@ private:
     [[nodiscard]] bool ok() const { return error_.isEmpty(); }
 
     void put(QStringView paramsKey, const QString& value) { ini_.writeString(kParams, paramsKey, value); }
+
+    // Splits the members of an object with a fixed set of names: a known name is read later, a name that
+    // differs from a known one only in letter case is an error, any other member is skipped unread.
+    void sortMembers(const QJsonObject& o, const QStringList& known, const QString& prefix) {
+        for (const QString& key : o.keys()) {
+            if (known.contains(key)) {
+                continue;
+            }
+            const auto variant = std::ranges::find_if(
+                known, [&](const QString& k) { return k.compare(key, Qt::CaseInsensitive) == 0; });
+            if (variant != known.end()) {
+                fail(prefix + key, QStringLiteral("unknown key; the key is spelt \"%1\"").arg(*variant));
+                return;
+            }
+            skipped_.append(prefix + key);
+        }
+    }
 
     void checkKnownKeys() {
         static const QStringList known{u"format"_s,
@@ -177,12 +200,7 @@ private:
                                        u"maxZoom"_s,
                                        u"cacheType"_s,
                                        u"snapshot"_s};
-        for (const QString& key : root_.keys()) {
-            if (!known.contains(key)) {
-                fail(key, QStringLiteral("unknown key"));
-                return;
-            }
-        }
+        sortMembers(root_, known, QString());
     }
 
     // Returns the value, or Undefined after reporting a missing required key.
@@ -397,7 +415,14 @@ private:
                                                                          {u"right", u"TileRRight"},
                                                                          {u"bottom", u"TileRBottom"}};
         const QJsonObject o = v.toObject();
-        bool valid = v.isObject() && o.size() == 4;
+        bool valid = v.isObject();
+        if (valid) {
+            static const QStringList known{u"left"_s, u"top"_s, u"right"_s, u"bottom"_s};
+            sortMembers(o, known, u"crop."_s);
+            if (!ok()) {
+                return;
+            }
+        }
         for (const auto& [side, paramsKey] : kSides) {
             valid = valid && isIntegral(o.value(side));
         }
@@ -477,13 +502,11 @@ private:
             return;
         }
         const QJsonObject o = v.toObject();
-        for (auto it = o.begin(); it != o.end(); ++it) {
-            const bool known =
-                std::ranges::any_of(kFields, [&](const auto& f) { return f.first == it.key(); });
-            if (!known) {
-                fail(QStringLiteral("snapshot.") + it.key(), QStringLiteral("unknown key"));
-                return;
-            }
+        static const QStringList known{u"index"_s,     u"type"_s,         u"item"_s,
+                                       u"timeField"_s, u"versionField"_s, u"pick"_s};
+        sortMembers(o, known, u"snapshot."_s);
+        if (!ok()) {
+            return;
         }
         for (const auto& [name, paramsKey] : kFields) {
             const QJsonValue f = o.value(name);
@@ -510,9 +533,16 @@ private:
             return;
         }
         const QJsonObject o = v.toObject();
+        if (v.isObject()) {
+            static const QStringList known{u"file"_s, u"code"_s};
+            sortMembers(o, known, u"script."_s);
+            if (!ok()) {
+                return;
+            }
+        }
         const bool hasFile = o.contains(u"file");
         const bool hasCode = o.contains(u"code");
-        if (!v.isObject() || o.size() != 1 || hasFile == hasCode) {
+        if (!v.isObject() || hasFile == hasCode) {
             fail(QStringLiteral("script"),
                  QStringLiteral("must be an object with exactly one of \"file\" or \"code\""));
             return;
@@ -547,6 +577,7 @@ private:
     const QJsonObject& root_;
     QString folder_;
     QString error_;
+    QStringList skipped_;
     core::IniFile ini_;
     std::vector<QByteArray> samples_;
     QByteArray scriptText_;
@@ -596,13 +627,33 @@ core::Result<std::shared_ptr<const SourceJsonContainer>> SourceJsonContainer::pa
         emptyTiles = std::make_shared<SampleFolder>(std::move(samples));
     }
     return std::make_shared<const SourceJsonContainer>(std::move(params), std::move(emptyTiles),
-                                                       builder.scriptText(), builder.hasScript());
+                                                       builder.scriptText(), builder.hasScript(),
+                                                       builder.skippedKeys());
 }
 
 SourceJsonContainer::SourceJsonContainer(core::IConfigProviderPtr params, core::IConfigProviderPtr emptyTiles,
-                                         QByteArray script, bool hasScript)
+                                         QByteArray script, bool hasScript, QStringList skippedKeys)
     : params_(std::move(params)), emptyTiles_(std::move(emptyTiles)), script_(std::move(script)),
-      hasScript_(hasScript) {}
+      hasScript_(hasScript), skippedKeys_(std::move(skippedKeys)) {}
+
+QString skippedKeyList(const QStringList& names) {
+    constexpr qsizetype kMaxNamed = 10;
+    QStringList quoted;
+    for (qsizetype i = 0; i < std::min(names.size(), kMaxNamed); ++i) {
+        QString clean = names[i];
+        for (QChar& c : clean) {
+            if (c == u'"' || c.unicode() < 0x20) {
+                c = u'?';
+            }
+        }
+        quoted.append(u'"' + clean + u'"');
+    }
+    QString out = quoted.join(u", "_s);
+    if (names.size() > kMaxNamed) {
+        out += QStringLiteral(", and %1 more").arg(names.size() - kMaxNamed);
+    }
+    return out;
+}
 
 core::IConfigProviderPtr SourceJsonContainer::subItem(QStringView id) const {
     if (id.compare(u"params.txt", Qt::CaseInsensitive) == 0) {

@@ -348,7 +348,7 @@ written: C:/Users/builder/charts/solent-job.mbtiles  100 tiles  564.0 KB
 - Notepad may save the file as `solent.conf.txt` if you choose "Text documents". Choose "All files" in the Save dialog,
   or turn on File name extensions in the File Explorer View menu to see the real name. Older job files named
   `.ini` work too.
-- More about job files, and the error for a misspelt key, is in [CLI guide](https://github.com/Sea-For-Friends/chart-grabber-cli/blob/HEAD/docs/user/cli-guide.md), section 7.
+- More about job files, and the warning for an unknown key, is in [CLI guide](https://github.com/Sea-For-Friends/chart-grabber-cli/blob/HEAD/docs/user/cli-guide.md), section 7.
 
 ## 6. Where the program keeps its files
 
