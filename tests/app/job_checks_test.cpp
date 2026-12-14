@@ -633,6 +633,51 @@ TEST_F(JobChecksTest, S10OutputName) {
     EXPECT_TRUE(resolve(j).result.has_value());
 }
 
+TEST_F(JobChecksTest, T0529_OutSuffixStagesEveryFileAndMovesTheExistenceCheck) {
+    Job j = exportJob(Png);
+    j.overlay = bare(JpgLayer);
+    j.outSuffix = u".new"_s;
+    const auto staged = [&] {
+        const Outcome o = resolve(j);
+        EXPECT_TRUE(o.result.has_value());
+        QStringList files;
+        if (o.result) {
+            for (const auto& s : *o.result) {
+                files << s.stagedFile;
+            }
+        }
+        return files;
+    };
+    EXPECT_EQ(staged(), (QStringList{outFile(u"o.mbtiles.new"_s), outFile(u"o-overlay.mbtiles.new"_s)}));
+
+    const auto make = [&](const QString& name) {
+        QFile f(outFile(name));
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+    };
+    make(u"o.mbtiles"_s); // the final file is never checked
+    make(u"o-overlay.mbtiles"_s);
+    EXPECT_TRUE(resolve(j).result.has_value());
+
+    make(u"o.mbtiles.new"_s);
+    expectRefused(
+        resolve(j),
+        QStringLiteral("\"%1\" exists; pass --overwrite to replace it").arg(outFile(u"o.mbtiles.new"_s)));
+    j.overwrite = true;
+    EXPECT_TRUE(resolve(j).result.has_value());
+
+    j = exportJob(Png);
+    j.out = outFile(u"o.png"_s);
+    j.outSuffix = u".new"_s;
+    expectRefused(resolve(j),
+                  QStringLiteral("the output file name \"%1\" does not end with .mbtiles").arg(j.out));
+
+    j = exportJob(Png);
+    j.overwrite = true; // the earlier files are still there
+    const Outcome plain = resolve(j);
+    ASSERT_TRUE(plain.result.has_value());
+    EXPECT_TRUE((*plain.result)[0].stagedFile.isEmpty());
+}
+
 TEST_F(JobChecksTest, S10DirectoryNotWritable) {
     if (cg::core::platform::directoryPermissionsIgnored()) {
         GTEST_SKIP() << "root can write to any directory";

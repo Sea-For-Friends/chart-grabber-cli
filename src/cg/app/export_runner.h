@@ -9,7 +9,8 @@
 // One MBTiles export on its own thread into "<file>.part"; the file is renamed to its name only after the
 // empty-result check passed and the file is flushed to the storage (a failed flush fails the export). An
 // interrupted or failed export deletes the .part file and its SQLite side files. Prints no result line (the
-// caller does).
+// caller does). With --out-suffix the staged file (outFile + suffix) takes the place of the final
+// file in all of this, and the final file is never touched.
 
 #include "cg/app/app_context.h"
 #include "cg/app/console.h"

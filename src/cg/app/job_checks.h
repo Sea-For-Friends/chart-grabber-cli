@@ -48,7 +48,14 @@ struct ResolvedSource {
     // The snapshot is the newest frame of its index and younger than kYoungFrameSeconds at the start of the
     // run: the download stops when its tiles are not served and the run goes one frame back
     bool frameFallback = false;
+    // outFile + Job::outSuffix; empty without --out-suffix: the export then replaces outFile
+    QString stagedFile = QString();
 };
+
+// The file the export writes and the written record names.
+[[nodiscard]] inline const QString& writtenFile(const ResolvedSource& source) {
+    return source.stagedFile.isEmpty() ? source.outFile : source.stagedFile;
+}
 
 // Errors have exit code 3.
 [[nodiscard]] std::expected<maptype::IMapTypePtr, CliError> findSource(const maptype::IMapTypeSet& maps,

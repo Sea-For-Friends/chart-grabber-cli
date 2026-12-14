@@ -111,7 +111,8 @@ bool hasMbtilesExtension(const QString& file) {
 }
 
 // The output-file check for one file.
-std::optional<QString> refusalForOutput(const QString& file, bool overwrite) {
+// `existing` is the file whose existence counts: the file itself, or its staged file.
+std::optional<QString> refusalForOutput(const QString& file, const QString& existing, bool overwrite) {
     if (!hasMbtilesExtension(file)) {
         return Tr::tr("the output file name %1 does not end with .mbtiles").arg(quoted(file));
     }
@@ -123,8 +124,8 @@ std::optional<QString> refusalForOutput(const QString& file, bool overwrite) {
     if (!dir.isWritable()) {
         return Tr::tr("the directory of %1 is not writable").arg(quoted(file));
     }
-    if (info.exists() && !overwrite) {
-        return Tr::tr("%1 exists; pass --overwrite to replace it").arg(quoted(file));
+    if (QFileInfo::exists(existing) && !overwrite) {
+        return Tr::tr("%1 exists; pass --overwrite to replace it").arg(quoted(existing));
     }
     return std::nullopt;
 }
@@ -530,8 +531,11 @@ resolveJob(const Job& job, const AppContext& app, const std::function<void(const
             source.outFile = outputFile(job.out, *source.map);
         }
     }
-    for (const ResolvedSource& source : result) {
-        if (const auto reason = refusalForOutput(source.outFile, job.overwrite)) {
+    for (ResolvedSource& source : result) {
+        if (!job.outSuffix.isEmpty()) {
+            source.stagedFile = source.outFile + job.outSuffix;
+        }
+        if (const auto reason = refusalForOutput(source.outFile, writtenFile(source), job.overwrite)) {
             return refused(*reason);
         }
     }

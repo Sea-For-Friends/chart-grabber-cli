@@ -10,6 +10,7 @@ progress line or `--version` always gets an entry here.
 
 ### Added
 - Areas across the 180° meridian work in one job and one MBTiles file. Give `--bbox` with west above east (`--bbox=179,-18,-178,-17`), a route that goes over 180°, or a `.hlg` ring with longitudes beyond 180°; the corridor of a route near 180° is no longer cut. A box wider than 270° is refused with a question if west and east are swapped. For such an area the `bbox` column of `estimate` (and its field in the TSV record) is the sum of the rectangles of its two sides, and the MBTiles `center` lies inside the area.
+- `--out-suffix SUFFIX` (job file key `OutSuffix`) writes each chart file to its name plus SUFFIX, for example `charts/solent.mbtiles.new` beside `charts/solent.mbtiles`, and never touches the file of that name, so a program that keeps the chart open can replace it itself afterwards. It works for the base and the overlay file of `run` and `export`; the `written` line and record name the new file. An existing file of the new name is replaced only with `--overwrite`; after a failure or an interruption that file is as it was before the run.
 
 ### Changed
 - The Linux tar.gz bundles (x86-64, ARM 64-bit, ARM 32-bit) now carry the libglvnd libraries libEGL, libGLX, libOpenGL and libGLdispatch, so the program starts on a Linux system or container that has no OpenGL packages. The packages `libopengl0 libglx0 libegl1` are no longer a requirement of the bundle; the `.deb` still depends on them.

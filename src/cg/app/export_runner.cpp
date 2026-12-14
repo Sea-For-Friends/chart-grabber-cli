@@ -161,7 +161,8 @@ ExportResult exportSource(const ResolvedSource& source, const Job& job,
     // 1. the parameters of the frame's controls
     region::ExportMbtilesParams params;
     (source.asOverlay ? params.overlay : params.map) = source.map;
-    const QString part = source.outFile + QLatin1String(".part");
+    const QString& target = writtenFile(source);
+    const QString part = target + QLatin1String(".part");
     params.path = QFileInfo(part).absoluteFilePath(); // The task wants an absolute path
     params.zooms = source.zooms;
     params.name = source.name;
@@ -288,9 +289,9 @@ ExportResult exportSource(const ResolvedSource& source, const Job& job,
     // --overwrite must replace the old file and never lose it on a failure. POSIX rename(2) does that
     // atomically; on Windows replaceFile is MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH): it replaces, but
     // is not atomic across a crash. The file is flushed to the storage before the rename.
-    if (!job.overwrite && QFileInfo::exists(source.outFile)) {
+    if (!job.overwrite && QFileInfo::exists(target)) {
         return failed(part, ExportOutcome::Failed,
-                      QCoreApplication::translate("cg::app", "the file %1 exists").arg(source.outFile));
+                      QCoreApplication::translate("cg::app", "the file %1 exists").arg(target));
     }
     // The last connection to the part file is closed: flush it, rename, then sync the directory. A failed
     // flush leaves the old file as it is.
@@ -299,23 +300,22 @@ ExportResult exportSource(const ResolvedSource& source, const Job& job,
             // the file system cannot sync: the file is renamed as it is
             console.warning(Tr::tr("%1: the file system cannot flush the file to the storage; it is renamed "
                                    "unflushed")
-                                .arg(source.outFile));
+                                .arg(target));
         } else {
             return failed(part, ExportOutcome::Failed,
                           QCoreApplication::translate("cg::app", "cannot write %1 to the storage: %2")
                               .arg(part, QString::fromStdString(flushed.message())));
         }
     }
-    if (const std::error_code ec = fileOps.replaceFile(part, source.outFile)) {
-        return failed(
-            part, ExportOutcome::Failed,
-            QCoreApplication::translate("cg::app", "cannot rename %1 to %2").arg(part, source.outFile));
+    if (const std::error_code ec = fileOps.replaceFile(part, target)) {
+        return failed(part, ExportOutcome::Failed,
+                      QCoreApplication::translate("cg::app", "cannot rename %1 to %2").arg(part, target));
     }
-    fileOps.syncDirectoryOf(source.outFile);
+    fileOps.syncDirectoryOf(target);
     ExportResult r;
     r.outcome = ExportOutcome::Written;
     r.tiles = *count;
-    r.fileSize = QFileInfo(source.outFile).size();
+    r.fileSize = QFileInfo(target).size();
     if (records) {
         console.progressRecord(exportProgressRecord(guid, 1000));
     }
