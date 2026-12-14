@@ -41,6 +41,7 @@ struct Job {
     std::optional<SnapshotTime> time; // --time; nullopt = latest
     QString out, overlayOut, name, description, attribution;
     bool overwrite = false;
+    QString outSuffix; // --out-suffix; empty = off
     int threads = 1;
     bool restart = false;
     bool replace = false, replaceIfSizeDiffers = false, retryMissing = false;

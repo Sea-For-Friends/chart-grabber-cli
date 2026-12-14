@@ -631,6 +631,145 @@ TEST_F(ExportRunnerTest, T0526_AFileSystemThatCannotSyncStillRenamesAndWarns) {
     }
 }
 
+namespace {
+
+// tiles and metadata rows of an MBTiles file as one text
+QString contentOf(const QString& file) {
+    auto db = SqliteDb::open(file, SqliteDb::OpenMode::ReadOnly);
+    EXPECT_TRUE(db.has_value());
+    QString text;
+    if (!db) {
+        return text;
+    }
+    for (const QByteArray& sql :
+         {QByteArray("SELECT group_concat(zoom_level || '/' || tile_column || '/' || tile_row || '/' || "
+                     "length(tile_data), ' ') FROM (SELECT * FROM tiles ORDER BY 1, 2, 3)"),
+          QByteArray("SELECT group_concat(name || '=' || value, ' ') FROM (SELECT * FROM metadata ORDER BY "
+                     "name)")}) {
+        auto stmt = db->prepare(sql);
+        EXPECT_TRUE(stmt.has_value());
+        if (stmt && stmt->step().has_value()) {
+            text += stmt->columnText(0) + QLatin1Char('\n');
+        }
+    }
+    return text;
+}
+
+} // namespace
+
+// With a staged file the .part and the final name of the steps are the staged ones; the final file keeps its
+// bytes, size and time; the content equals the one of a run without it; base and overlay.
+TEST_F(ExportRunnerTest, T0529_TheStagedFileIsWrittenFlushedRenamedAndSyncedAndTheFinalFileIsUntouched) {
+    for (const bool overlay : {false, true}) {
+        SCOPED_TRACE(overlay);
+        QFile::remove(out_ + QStringLiteral(".new"));
+        writeFile(out_, "KNOWN");
+        const QFileInfo before(out_);
+        QStringList steps;
+        core::platform::DurableFileOps ops;
+        ops.syncFile = [&](const QString& p) {
+            steps << QStringLiteral("sync ") + QFileInfo(p).fileName();
+            return core::platform::syncFile(p);
+        };
+        ops.replaceFile = [&](const QString& a, const QString& b) {
+            steps << QStringLiteral("replace ") + QFileInfo(a).fileName() + QLatin1Char(' ') +
+                         QFileInfo(b).fileName();
+            return core::platform::replaceFile(a, b);
+        };
+        ops.syncDirectoryOf = [&](const QString& p) {
+            steps << QStringLiteral("dir ") + QFileInfo(p).fileName();
+        };
+        const auto map = makeMap({{1, 1}, {2, 1}, {1, 2}});
+        ResolvedSource s = source(map, overlay);
+        s.stagedFile = out_ + QStringLiteral(".new");
+        const ExportResult r = run(s, job(), {}, nullptr, false, ops);
+        ASSERT_EQ(r.outcome, ExportOutcome::Written) << qPrintable(r.error);
+        EXPECT_EQ(steps, (QStringList{QStringLiteral("sync o.mbtiles.new.part"),
+                                      QStringLiteral("replace o.mbtiles.new.part o.mbtiles.new"),
+                                      QStringLiteral("dir o.mbtiles.new")}));
+        EXPECT_EQ(files(), (QStringList{QStringLiteral("o.mbtiles"), QStringLiteral("o.mbtiles.new")}));
+        EXPECT_EQ(readFile(out_), QByteArray("KNOWN"));
+        const QFileInfo after(out_);
+        EXPECT_EQ(after.size(), before.size());
+        EXPECT_EQ(after.lastModified(), before.lastModified());
+        EXPECT_EQ(r.fileSize, QFileInfo(s.stagedFile).size());
+        EXPECT_EQ(scalar(s.stagedFile, "SELECT count(*) FROM tiles"), QStringLiteral("3"));
+
+        ResolvedSource plain = source(map, overlay);
+        plain.outFile = dir_.filePath(QStringLiteral("plain.mbtiles"));
+        ASSERT_EQ(run(plain, job()).outcome, ExportOutcome::Written);
+        EXPECT_EQ(contentOf(s.stagedFile), contentOf(plain.outFile));
+        for (const char* name : {"name", "format", "bounds", "minzoom", "maxzoom"}) {
+            EXPECT_FALSE(
+                scalar(s.stagedFile, QByteArray("SELECT value FROM metadata WHERE name='") + name + "'")
+                    .isEmpty())
+                << name;
+        }
+        QFile::remove(plain.outFile);
+    }
+}
+
+// A failure leaves no staged file, no .part and no side file, and the final file is as it was.
+TEST_F(ExportRunnerTest, T0529_AFailedFlushLeavesNoStagedFileAndTheFinalFileUntouched) {
+    enum class Fail { Flush, Rename, Empty, Termination };
+    for (const Fail fail : {Fail::Flush, Fail::Rename, Fail::Empty, Fail::Termination}) {
+        SCOPED_TRACE(static_cast<int>(fail));
+        writeFile(out_, "KNOWN");
+        core::platform::DurableFileOps ops = core::platform::systemFileOps();
+        if (fail == Fail::Flush) {
+            ops.syncFile = [](const QString&) { return std::make_error_code(std::errc::io_error); };
+        }
+        if (fail == Fail::Rename) {
+            ops.replaceFile = [](const QString&, const QString&) {
+                return std::make_error_code(std::errc::permission_denied);
+            };
+        }
+        ops.syncDirectoryOf = [](const QString&) {};
+        auto map = fail == Fail::Empty ? makeMap({}) : makeMap({{1, 1}, {2, 1}, {1, 2}});
+        ResolvedSource s = source(map);
+        s.stagedFile = out_ + QStringLiteral(".new");
+        std::stop_source termination;
+        Gate gate;
+        if (fail == Fail::Termination) {
+            storage_->hookAt = 2;
+            storage_->hook = [&] {
+                termination.request_stop();
+                gate.wait();
+            };
+        }
+        Stream out;
+        Stream err;
+        Console console(0, true, out.get(), err.get(), [&] {
+            gate.release();
+            return qint64{0};
+        });
+        const ExportResult r =
+            app::exportSource(s, job(), area(), *app_, console, termination.get_token(), ops);
+        const ExportOutcome expected = fail == Fail::Empty         ? ExportOutcome::Empty
+                                       : fail == Fail::Termination ? ExportOutcome::Interrupted
+                                                                   : ExportOutcome::Failed;
+        EXPECT_EQ(r.outcome, expected) << qPrintable(r.error);
+        EXPECT_EQ(files(), QStringList{QStringLiteral("o.mbtiles")});
+        EXPECT_EQ(readFile(out_), QByteArray("KNOWN"));
+    }
+}
+
+TEST_F(ExportRunnerTest, T0529_WithOverwriteAFailureKeepsTheEarlierStagedFile) {
+    writeFile(out_, "KNOWN");
+    writeFile(out_ + QStringLiteral(".new"), "EARLIER");
+    core::platform::DurableFileOps ops = core::platform::systemFileOps();
+    ops.syncFile = [](const QString&) { return std::make_error_code(std::errc::io_error); };
+    ResolvedSource s = source(makeMap({{1, 1}}));
+    s.stagedFile = out_ + QStringLiteral(".new");
+    Job j = job();
+    j.overwrite = true;
+    const ExportResult r = run(s, j, {}, nullptr, false, ops);
+    EXPECT_EQ(r.outcome, ExportOutcome::Failed);
+    EXPECT_EQ(readFile(s.stagedFile), QByteArray("EARLIER"));
+    EXPECT_EQ(readFile(out_), QByteArray("KNOWN"));
+    EXPECT_EQ(files(), (QStringList{QStringLiteral("o.mbtiles"), QStringLiteral("o.mbtiles.new")}));
+}
+
 // Caller contract: a bare relative out name (`--out o.mbtiles`) is made absolute.
 TEST_F(ExportRunnerTest, ABareRelativeOutNameIsWrittenInTheCurrentDirectory) {
     const auto map = makeMap({{1, 1}}); // before the chdir: the fixture is read by a relative path

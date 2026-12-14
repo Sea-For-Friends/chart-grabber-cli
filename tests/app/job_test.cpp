@@ -214,6 +214,32 @@ TEST(JobFlags, SourcesProbeAndResume) {
 
 // ---- The job file ----
 
+TEST(JobOutSuffix, FlagAndJobFileKeySetIt) {
+    EXPECT_TRUE(mustParse({"estimate", "--source=s", "--bbox=1,2,3,4"}).outSuffix.isEmpty());
+    EXPECT_EQ(mustParse({"export", "--source=s", "--bbox=1,2,3,4", "--out=/o.mbtiles", "--out-suffix=.new"})
+                  .outSuffix,
+              QStringLiteral(".new"));
+    TempDir tmp;
+    const QString file =
+        tmp.write(QStringLiteral("job.ini"), "[Job]\nSource=s\nBBox=1,2,3,4\nOutSuffix=.new\n");
+    EXPECT_EQ(mustParse({"estimate", "--job", file}).outSuffix, QStringLiteral(".new"));
+    for (const QString& good :
+         {QStringLiteral(".new"), QStringLiteral("-staged"), QStringLiteral(".new_1")}) {
+        EXPECT_EQ(mustParse({"estimate", "--source=s", "--bbox=1,2,3,4", "--out-suffix=" + good}).outSuffix,
+                  good);
+    }
+}
+
+TEST(JobOutSuffix, T0529_EveryBadValueIsAUsageErrorNamingTheOption) {
+    for (const QString& bad :
+         {QString(), QString(33, QLatin1Char('a')), QStringLiteral("a/b"), QStringLiteral("a\\b"),
+          QStringLiteral("x y"), QStringLiteral(".MBTiles"), QStringLiteral(".mbtiles"),
+          QStringLiteral(".part"), QStringLiteral(".PART")}) {
+        SCOPED_TRACE(bad.toStdString());
+        expectUsageError({"estimate", "--source=s", "--bbox=1,2,3,4", "--out-suffix=" + bad}, "--out-suffix");
+    }
+}
+
 TEST(JobFile, EveryKeySetsTheSameFieldAsItsFlag) {
     TempDir tmp;
     const QString file = tmp.write(QStringLiteral("job.ini"), "[Job]\n"
@@ -564,6 +590,7 @@ TEST(JobHelp, ListsEveryOptionAndTheNotes) {
                              "--description=TEXT",
                              "--attribution=TEXT",
                              "--overwrite",
+                             "--out-suffix=SUFFIX",
                              "--threads=N",
                              "--restart",
                              "--replace ",

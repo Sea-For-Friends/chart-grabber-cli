@@ -410,6 +410,63 @@ TEST_F(CliEndToEnd, SecondRunSendsNothingAndRefusesOrReplacesTheFile) {
     EXPECT_EQ(requestCount(), afterFirst); // the present tiles were not requested again
 }
 
+// --out-suffix: base and overlay are written beside their names; the pre-made files stay byte for byte.
+TEST_F(CliEndToEnd, T0529_OutSuffixWritesTheStagedFilesAndNamesThemInTheWrittenRecords) {
+    servePyramid();
+    const QString overlay = outDir() + u"/base-overlay.mbtiles"_s;
+    writeStale(outFile());
+    writeStale(overlay);
+    const Captured c =
+        runCapture(job(u"run"_s, u"Template Map"_s,
+                       {u"--overlay"_s, u"Scripted Layer"_s, u"--format=tsv"_s, u"--out-suffix=.new"_s}));
+    ASSERT_EQ(c.rc, 0) << qPrintable(c.err);
+    QStringList paths;
+    for (const QString& line : c.out.split(u'\n', Qt::SkipEmptyParts)) {
+        if (line.startsWith(u"written\t"_s)) {
+            paths << line.section(u'\t', 2, 2);
+        }
+    }
+    const QString dir = QFileInfo(outFile()).absolutePath();
+    EXPECT_EQ(paths, (QStringList{dir + u"/base.mbtiles.new"_s, dir + u"/base-overlay.mbtiles.new"_s}));
+    for (const QString& path : paths) {
+        EXPECT_EQ(rows(path), u"9"_s) << qPrintable(path);
+    }
+    EXPECT_EQ(readAll(outFile()), QByteArray("stale"));
+    EXPECT_EQ(readAll(overlay), QByteArray("stale"));
+    EXPECT_EQ(outFiles(), (QStringList{u"base-overlay.mbtiles"_s, u"base-overlay.mbtiles.new"_s,
+                                       u"base.mbtiles"_s, u"base.mbtiles.new"_s}));
+}
+
+// Update by date and build from saved tiles: the staged file is written, X is untouched.
+TEST_F(CliEndToEnd, T0529_OutSuffixWorksForUpdateByDateAndForExport) {
+    servePyramid();
+    ASSERT_EQ(runCapture(job(u"run"_s, u"Template Map"_s)).rc, 0);
+    writeStale(outFile());
+    const Captured update = runCapture(job(
+        u"run"_s, u"Template Map"_s,
+        {u"--replace"_s, u"--replace-older-than=2099-01-01"_s, u"--overwrite"_s, u"--out-suffix=.new"_s}));
+    ASSERT_EQ(update.rc, 0) << qPrintable(update.err);
+    EXPECT_TRUE(update.out.contains(u"base.mbtiles.new"_s)) << qPrintable(update.out);
+    EXPECT_EQ(readAll(outFile()), QByteArray("stale"));
+    EXPECT_EQ(rows(outFile() + u".new"_s), u"9"_s);
+
+    QFile::remove(outFile() + u".new"_s);
+    const Captured exported = runCapture(job(u"export"_s, u"Template Map"_s, {u"--out-suffix=.new"_s}));
+    ASSERT_EQ(exported.rc, 0) << qPrintable(exported.err);
+    EXPECT_TRUE(exported.out.contains(u"written: "_s + outFile() + u".new"_s)) << qPrintable(exported.out);
+    EXPECT_EQ(readAll(outFile()), QByteArray("stale"));
+    EXPECT_EQ(rows(outFile() + u".new"_s), u"9"_s);
+}
+
+TEST_F(CliEndToEnd, T0529_OutSuffixWithAnEmptyCacheIsExitFiveAndLeavesNoStagedFile) {
+    servePyramid();
+    writeStale(outFile());
+    const Captured c = runCapture(job(u"export"_s, u"Template Map"_s, {u"--out-suffix=.new"_s}));
+    EXPECT_EQ(c.rc, 5) << qPrintable(c.err);
+    EXPECT_EQ(outFiles(), QStringList{u"base.mbtiles"_s});
+    EXPECT_EQ(readAll(outFile()), QByteArray("stale"));
+}
+
 // Two tiles the server does not have (404). A 404 is saved as a "tile does not exist" marker only when the
 // legacy option [Internet] SaveTNE is on (u_GlobalDownloadConfig.pas:63 default False), so the test switches
 // it on through chart-grabber.conf: exit 0, 2 marked missing, --strict still 0, the export omits them.

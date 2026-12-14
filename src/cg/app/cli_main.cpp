@@ -635,13 +635,14 @@ int runJobCommand(const Job& job, AppContext& app, Console& console, const std::
                 if (job.format == OutputFormat::Tsv) {
                     // outFile is absolute already (parseJob: pathOpt); the call keeps the record's promise
                     console.result(writtenRecord(
-                        guidText(*source.map), QFileInfo(source.outFile).absoluteFilePath(), result.tiles,
-                        result.fileSize, source.snapshot ? snapshotTimeIso(*source.snapshot) : QString()));
+                        guidText(*source.map), QFileInfo(writtenFile(source)).absoluteFilePath(),
+                        result.tiles, result.fileSize,
+                        source.snapshot ? snapshotTimeIso(*source.snapshot) : QString()));
                     break;
                 }
                 console.result(
                     Tr::tr("written: %1  %2 tiles  %3")
-                        .arg(source.outFile)
+                        .arg(writtenFile(source))
                         .arg(result.tiles)
                         .arg(makeConverter().dataSizeConvert(static_cast<double>(result.fileSize) / 1024.0)) +
                     (source.snapshot ? Tr::tr("  snapshot %1").arg(snapshotTimeText(*source.snapshot))

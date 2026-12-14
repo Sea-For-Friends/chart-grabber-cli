@@ -171,6 +171,30 @@ QString setCorridor(Job& job, const QString& value, const QString&) {
     return QString();
 }
 
+QString setOutSuffix(Job& job, const QString& value, const QString&) {
+    if (value.isEmpty() || value.size() > 32) {
+        return Tr::tr("%1 must be 1 to 32 characters").arg(quoted(value));
+    }
+    for (const QChar c : value) {
+        const bool ok = (c >= QLatin1Char('A') && c <= QLatin1Char('Z')) ||
+                        (c >= QLatin1Char('a') && c <= QLatin1Char('z')) ||
+                        (c >= QLatin1Char('0') && c <= QLatin1Char('9')) || c == QLatin1Char('.') ||
+                        c == QLatin1Char('_') || c == QLatin1Char('-');
+        if (!ok) {
+            return Tr::tr("%1 may hold only letters, digits, '.', '_' and '-'").arg(quoted(value));
+        }
+    }
+    if (value.endsWith(QLatin1String(".mbtiles"), Qt::CaseInsensitive)) {
+        return Tr::tr("%1 must not end with .mbtiles: OpenCPN would load the file as a chart")
+            .arg(quoted(value));
+    }
+    if (value.endsWith(QLatin1String(".part"), Qt::CaseInsensitive)) {
+        return Tr::tr("%1 must not end with .part").arg(quoted(value));
+    }
+    job.outSuffix = value;
+    return QString();
+}
+
 QString setZooms(Job& job, const QString& value, const QString&) {
     auto zooms = parseZoomList(value);
     if (!zooms) {
@@ -259,6 +283,10 @@ const std::vector<Opt>& optionTable() {
          strOpt(&Job::attribution, true)},
         {"overwrite", "Overwrite", nullptr, QT_TRANSLATE_NOOP("Job", "replace an existing output file"),
          Group::Job, false, boolOpt(&Job::overwrite)},
+        {"out-suffix", "OutSuffix", "SUFFIX",
+         QT_TRANSLATE_NOOP("Job", "write each output file to its name plus SUFFIX, such as .new; the file of "
+                                  "that name is not touched"),
+         Group::Job, false, setOutSuffix},
         // download
         {"threads", "Threads", "N", QT_TRANSLATE_NOOP("Job", "workers per source, 1 to 64"), Group::Download,
          false, intOpt(&Job::threads, 1, 64)},
