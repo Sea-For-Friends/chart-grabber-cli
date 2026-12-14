@@ -297,8 +297,8 @@ ExportResult exportSource(const ResolvedSource& source, const Job& job,
     if (const std::error_code flushed = fileOps.syncFile(part)) {
         if (core::platform::syncNotSupported(flushed)) {
             // the file system cannot sync: the file is renamed as it is
-            console.warning(Tr::tr("%1: the file system cannot write the file to the storage; the file is "
-                                   "renamed without it")
+            console.warning(Tr::tr("%1: the file system cannot flush the file to the storage; it is renamed "
+                                   "unflushed")
                                 .arg(source.outFile));
         } else {
             return failed(part, ExportOutcome::Failed,
