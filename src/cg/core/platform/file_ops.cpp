@@ -85,12 +85,13 @@ void syncDirectoryOf(const QString& path) {
 
 bool syncNotSupported(const std::error_code& error) {
 #ifdef _WIN32
-    return error.category() == std::system_category() && error.value() == ERROR_INVALID_FUNCTION;
-#else
+    if (error.category() == std::system_category() && error.value() == ERROR_INVALID_FUNCTION) {
+        return true;
+    }
+#endif
     return error.category() == std::generic_category() &&
            (error.value() == EINVAL || error.value() == ENOTSUP || error.value() == EOPNOTSUPP ||
             error.value() == ENOSYS);
-#endif
 }
 
 const DurableFileOps& systemFileOps() {

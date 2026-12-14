@@ -13,11 +13,9 @@
 
 #include <gtest/gtest.h>
 
-using cg::core::platform::DurableFileOps;
 using cg::core::platform::nativePath;
 using cg::core::platform::renamePath;
 using cg::core::platform::replaceFile;
-using cg::core::platform::replaceFileDurably;
 
 namespace {
 
@@ -126,13 +124,11 @@ TEST(FileOps, SyncFileSucceedsOnAnExistingFileAndFailsOnAMissingOne) {
 
 TEST(FileOps, OnlyAFileSystemThatCannotSyncIsNotAFailedWrite) {
     using cg::core::platform::syncNotSupported;
-#ifndef _WIN32
     for (const std::errc code : {std::errc::invalid_argument, std::errc::not_supported,
                                  std::errc::operation_not_supported, std::errc::function_not_supported}) {
         EXPECT_TRUE(syncNotSupported(std::make_error_code(code)));
     }
     EXPECT_FALSE(syncNotSupported(std::make_error_code(std::errc::io_error)));
     EXPECT_FALSE(syncNotSupported(std::make_error_code(std::errc::no_space_on_device)));
-#endif
     EXPECT_FALSE(syncNotSupported({}));
 }
