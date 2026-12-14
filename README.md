@@ -47,7 +47,7 @@ All files, and the checksums to verify them, are on the [releases page](https://
 2. Install it.
    - Debian, Ubuntu, Raspberry Pi OS: open a terminal in the folder with the file and run
      `sudo apt install ./chart-grabber-cli_*.deb`.
-   - Linux tar.gz: needs the packages `libopengl0 libglx0 libegl1`. Unpack it with `tar xzf chart-grabber-cli-*.tar.gz`,
+   - Linux tar.gz: needs no extra packages. Unpack it with `tar xzf chart-grabber-cli-*.tar.gz`,
      then run `./chart-grabber-cli-*/chart-grabber-cli`. The same file works inside OpenCPN's Flatpak.
    - macOS: unpack it with `tar xzf chart-grabber-cli-*-macos-universal.tar.gz`. The program has no Apple developer
      signature, so macOS may refuse to start a copy downloaded with a web browser. Then clear the download mark of the
