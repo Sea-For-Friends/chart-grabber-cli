@@ -8,6 +8,8 @@ progress line or `--version` always gets an entry here.
 
 ## [Unreleased]
 
+## [2026.12.1] — 2026-12-15
+
 ### Added
 - Areas across the 180° meridian work in one job and one MBTiles file. Give `--bbox` with west above east (`--bbox=179,-18,-178,-17`), a route that goes over 180°, or a `.hlg` ring with longitudes beyond 180°; the corridor of a route near 180° is no longer cut. A box wider than 270° is refused with a question if west and east are swapped. For such an area the `bbox` column of `estimate` (and its field in the TSV record) is the sum of the rectangles of its two sides, and the MBTiles `center` lies inside the area.
 - `--out-suffix SUFFIX` (job file key `OutSuffix`) writes each chart file to its name plus SUFFIX, for example `charts/solent.mbtiles.new` beside `charts/solent.mbtiles`, and never touches the file of that name, so a program that keeps the chart open can replace it itself afterwards. It works for the base and the overlay file of `run` and `export`; the `written` line and record name the new file. An existing file of the new name is replaced only with `--overwrite`; after a failure or an interruption that file is as it was before the run.
@@ -36,6 +38,38 @@ progress line or `--version` always gets an entry here.
 - The table that `download` and `run` print before fetching now counts the tiles and missing-tile markers that a
   new model run makes the download request again, so it no longer shows about 0 KB for a frame that is fetched
   again. The `estimate` command is unchanged.
+- A tile that the server refuses (HTTP 401, 403, 451) is reported as `Server refused: HTTP <code>` instead of
+  `Error connecting to server`. A streak of them stops the run with `the server refused N tiles in a row: HTTP <code>`
+  and exit code 4 (before: `no connection to the server ...`). A run in which every tile was refused and none was
+  already stored ends with exit code 4; a run with some refused tiles prints a warning.
+- When a server refuses a tile with HTTP 403, the program asks once more with curl's User-Agent (`curl/<version>`). If
+  the server accepts it, the program uses it for that server until the end of the run (`-v` says so). Sources that set
+  their own `User-Agent`, and a `UserAgentString` set in `chart-grabber.conf`, are not affected. Digital Earth Africa's
+  imagery service works again.
+
+## [2026.11.1] — 2026-11-05
+
+### Added
+- A weather source whose provider names the model run (`reference_time`): a new run of a frame already downloaded
+  replaces its cached tiles and retries the tiles the old run did not serve, with a note on stderr. The `snapshot`
+  record has a fifth field, the run (empty without one), and the `snapshot` line adds `, model run ...`.
+- A guide for showing the charts in Signal K and AvNav: `docs/user/integrations.md`.
+
+### Changed
+- The estimate table printed by `estimate`, `run` and `download` names its second column `z+1` (the same zoom level
+  counted from 1) instead of the old label; the text columns move left by two blanks. `zoom` and
+  `--format=tsv|json` are unchanged.
+- The `.deb` packages carry the copyright file and a short README with the links to the guides on GitHub, not the
+  guides themselves.
+
+### Fixed
+- Two runs of the same download job (same job id under `AutoSave`) can no longer write one session folder at the same
+  time. The second run exits with code 3 and a message naming the pid and host of the holder, `resume` skips such a
+  file, and a lock left by a dead process on the same host is taken over.
+- `download` and `run` refused by the job lock (exit code 3) no longer write a `phase download` record to
+  `--progress=lines` for a run that never started.
+- `resume` of a saved state file kept outside the `AutoSave` folder now locks the job folder its session names, so a
+  second run of the same job is refused as for a file inside it.
 
 ## [2026.10.14] — 2026-11-02
 
@@ -104,7 +138,10 @@ The first public release.
 - With a directory as `--out`, a `*.source.json` source is written as `<name>.mbtiles`, like a `.zmp` source (before:
   `<name>.source.json.mbtiles`).
 
-[Unreleased]: https://github.com/Sea-For-Friends/chart-grabber-cli/compare/v2026.10.14...HEAD
+[Unreleased]: https://github.com/Sea-For-Friends/chart-grabber-cli/compare/v2026.12.1...HEAD
+[2026.12.1]: https://github.com/Sea-For-Friends/chart-grabber-cli/compare/v2026.11.3...v2026.12.1
+[2026.11.3]: https://github.com/Sea-For-Friends/chart-grabber-cli/compare/v2026.11.1...v2026.11.3
+[2026.11.1]: https://github.com/Sea-For-Friends/chart-grabber-cli/compare/v2026.10.14...v2026.11.1
 [2026.10.14]: https://github.com/Sea-For-Friends/chart-grabber-cli/compare/v2026.10.13...v2026.10.14
 [2026.10.13]: https://github.com/Sea-For-Friends/chart-grabber-cli/compare/v2026.10.11...v2026.10.13
 [2026.10.11]: https://github.com/Sea-For-Friends/chart-grabber-cli/releases/tag/v2026.10.11
