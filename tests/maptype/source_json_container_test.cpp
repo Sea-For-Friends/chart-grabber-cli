@@ -959,3 +959,47 @@ TEST(SourceJsonSkipped, T0530_AZmpNeverWarnsAndNoSinkStillLoads) {
     const auto noSink = env.loadAll(tmp.path(), errors);
     EXPECT_EQ(noSink->guids().size(), 2u);
 }
+
+// The warning of an accepted file comes when the file is appended, in load order with the errors of the
+// files around it: a rejected file between two accepted ones gives its error between their warnings.
+TEST(SourceJsonSkipped, T0530_TheWarningComesAfterTheFileIsAppendedInLoadOrder) {
+    const Env env;
+    QTemporaryDir tmp;
+    const QString g1 = u"{11111111-2222-3333-4444-555555555501}"_s;
+    writeFile(tmp.filePath(u"a.source.json"_s), withGuid(u"\"bounds\":1"_s, g1));
+    writeFile(tmp.filePath(u"b.source.json"_s), withGuid(u"\"bounds\":1"_s, g1)); // same GUID as a
+    writeFile(tmp.filePath(u"c.source.json"_s),
+              withGuid(u"\"bounds\":1"_s, u"{11111111-2222-3333-4444-555555555503}"_s));
+    QStringList events;
+    const cg::maptype::ZmpInfoSet set(
+        env.zmpConfig, *env.languages, env.projections, cg::core::ContentTypeRegistry::standard(),
+        env.appearanceFactory, nullptr, tmp.path(), zmpFileNames(tmp.path()),
+        [&events](const QString&) { events.append(u"error"_s); },
+        [&events](const QString& m) { events.append(m.right(m.size() - m.lastIndexOf(u' ') - 1)); });
+    EXPECT_EQ(events, (QStringList{u"a.source.json"_s, u"error"_s, u"c.source.json"_s}));
+    EXPECT_EQ(set.guids().size(), 2u);
+}
+
+TEST(SourceJsonSkipped, T0530_SkippedKeysDoNotChangeTheErrorList) {
+    const Env env;
+    const auto errorsOf = [&](const QString& extra) {
+        QTemporaryDir tmp;
+        writeFile(tmp.filePath(u"good.source.json"_s),
+                  withGuid(extra, u"{11111111-2222-3333-4444-555555555501}"_s));
+        writeFile(tmp.filePath(u"bad.source.json"_s),
+                  withGuid(extra.isEmpty() ? u"\"maxZoom\":99"_s : u"\"maxZoom\":99,"_s + extra,
+                           u"{11111111-2222-3333-4444-555555555502}"_s));
+        writeFile(tmp.filePath(u"dup.source.json"_s),
+                  withGuid(extra, u"{11111111-2222-3333-4444-555555555501}"_s));
+        SetRun r = runSet(env, tmp.path());
+        QStringList errors = r.errors;
+        for (QString& e : errors) {
+            e.replace(tmp.path(), u"ROOT"_s);
+        }
+        return std::pair{errors, r.set->guids().size()};
+    };
+    const auto without = errorsOf(QString());
+    const auto with = errorsOf(u"\"bounds\":1,\"tileSize\":2"_s);
+    EXPECT_EQ(with, without);
+    EXPECT_EQ(without.first.size(), 2);
+}
