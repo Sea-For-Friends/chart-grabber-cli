@@ -29,7 +29,7 @@ On Linux, unpack `chart-grabber-cli-<version>-linux-x86_64.tar.gz` (or `-linux-a
 for 32-bit ARM such as Raspberry Pi OS 32-bit on a Pi 2 or newer; OpenCPN reports that system's ABI as
 `raspbian-armhf`, and it uses the same linux-armhf bundle) into any folder and run `chart-grabber-cli` from it;
 keep the unpacked folder together. The libraries and a font are inside. The computer needs Debian 12, Ubuntu 24.04 or
-newer and the packages `libopengl0 libglx0 libegl1` (OpenCPN installs them too). The 64-bit PC and ARM 64-bit files
+newer; no OpenGL packages are needed. The 64-bit PC and ARM 64-bit files
 also run inside OpenCPN's Flatpak (runtimes 24.08 and 25.08).
 On macOS 12 or newer (Apple Silicon or Intel), unpack `chart-grabber-cli-<version>-macos-universal.tar.gz` the same way.
 The program has no Apple developer signature; if macOS refuses to start a downloaded copy, clear the download mark once
