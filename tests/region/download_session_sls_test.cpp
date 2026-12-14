@@ -898,3 +898,40 @@ TEST(DownloadSessionSls, T0524_TheCrossingMarkIsWrittenAndReadBackAndAbsentOther
         EXPECT_EQ(shapeOf(y.polygon()).size(), 2u); // both parts, in either case
     }
 }
+
+// A multi-part area of a new job is saved with its own key and comes back as one; the same parts without the
+// mark (an older session) come back unmarked; a crossing area keeps its key and is not saved with the other.
+TEST(DownloadSessionSls, T0525_ThePartsMarkIsWrittenAndReadBackAndAbsentOtherwise) {
+    Rig rig;
+    GeometryLonLatFactory factory;
+    auto builder = factory.makePolygonBuilder();
+    builder.addOuter(ptr({{10, 10}, {20, 10}, {20, 0}, {10, 0}}));
+    builder.addOuter(ptr({{30, 10}, {35, 10}, {35, 0}, {30, 0}}));
+    const auto parts =
+        std::dynamic_pointer_cast<const IGeometryLonLatMultiPolygon>(builder.makeStaticAndClear());
+    ASSERT_TRUE(parts != nullptr);
+
+    for (const bool marked : {true, false}) {
+        SCOPED_TRACE(marked);
+        PolygonPtr polygon = parts;
+        if (marked) {
+            polygon = std::make_shared<const cg::geo::GeometryLonLatPartsPolygon>(parts);
+        }
+        DownloadSession x = makeSession(rig, kFlagRows[0], polygon);
+        const Saved saved = saveOf(x);
+        EXPECT_EQ(saved.has(QStringLiteral("WalkByParts")), marked);
+        EXPECT_FALSE(saved.has(QStringLiteral("AcrossAntimeridian")));
+        Lines lines;
+        for (const QString& key : saved.keys()) {
+            lines.emplace_back(key, saved.get(key));
+        }
+        DownloadSession y;
+        rig.load(y, lines, false);
+        EXPECT_EQ(cg::geo::isPartsArea(*y.polygon()), marked);
+        EXPECT_FALSE(cg::geo::isCrossingArea(*y.polygon()));
+        EXPECT_EQ(shapeOf(y.polygon()).size(), 2u);
+    }
+    const auto crossing = std::make_shared<const cg::geo::GeometryLonLatCrossingPolygon>(parts);
+    DownloadSession c = makeSession(rig, kFlagRows[0], crossing);
+    EXPECT_FALSE(saveOf(c).has(QStringLiteral("WalkByParts")));
+}

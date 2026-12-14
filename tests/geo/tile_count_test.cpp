@@ -312,4 +312,12 @@ TEST(TileIteratorFactory, OlderTwoPartPolygonCountsFewerTilesThanItWalksAndACros
     const qint64 counted = parts->tilesTotal();
     EXPECT_EQ(counted, 96);
     EXPECT_EQ(walked(*parts), 96);
+
+    // a multi-part area of a new job: the same rule
+    const auto marked = std::make_shared<const cg::geo::GeometryLonLatPartsPolygon>(multi);
+    auto byParts = iterators.makeTileIterator(projection, marked);
+    EXPECT_EQ(byParts->tilesTotal(), 96);
+    EXPECT_EQ(walked(*byParts), 96);
+    EXPECT_FALSE(cg::geo::isCrossingArea(*marked));
+    EXPECT_TRUE(cg::geo::isPartsArea(*marked));
 }

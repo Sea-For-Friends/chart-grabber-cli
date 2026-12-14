@@ -343,7 +343,8 @@ TEST(JobArea, TrackWithTwoSegmentsGivesATwoPartPolygonAndNoWarning) {
     ASSERT_TRUE(multi != nullptr);
     EXPECT_EQ(multi->count(), 2u);
     EXPECT_TRUE(rig.warnings.isEmpty());
-    EXPECT_FALSE(cg::geo::isCrossingArea(**area)); // two parts far from 180: the legacy polygon
+    EXPECT_FALSE(cg::geo::isCrossingArea(**area)); // two parts far from 180: not a crossing area
+    EXPECT_TRUE(cg::geo::isPartsArea(**area));     // but a new job's multi-part area: walked part by part
 }
 
 // ---- Route choice ---------------------------------------------------------------------
@@ -702,7 +703,8 @@ TEST(JobAreaAcross180, ARouteAwayFromTheSeamKeepsTheLegacyPolygonAsItWas) {
     const auto area = rig.build(routeJob(oneRouteFile(dir, {{10, 45}, {10.3, 45.1}, {10.5, 45.4}}), {}, 2.0));
     ASSERT_TRUE(area.has_value());
     EXPECT_FALSE(cg::geo::isCrossingArea(**area));
-    EXPECT_EQ(outerOf(*area).size(), 6u); // the ported corridor ring, not cut
+    EXPECT_FALSE(cg::geo::isPartsArea(**area)); // one polygon: the legacy walk
+    EXPECT_EQ(outerOf(*area).size(), 6u);       // the ported corridor ring, not cut
 }
 
 TEST(JobAreaAcross180, AStepOfExactly180KeepsItsMeaningAndTheSameMeridianIsAZeroStep) {

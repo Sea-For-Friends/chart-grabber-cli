@@ -136,6 +136,9 @@ void DownloadSession::save(core::IConfigWriter& sessionSection) {
     // part. A reader that does not know it walks the same polygon the legacy way.
     if (polygon_ && geo::isCrossingArea(*polygon_)) {
         sessionSection.writeBool(u"AcrossAntimeridian", true);
+    } else if (polygon_ && geo::isPartsArea(*polygon_)) {
+        // New key too: the parts of the area are walked part by part, not by the legacy sum and walk.
+        sessionSection.writeBool(u"WalkByParts", true);
     }
 }
 
@@ -232,6 +235,10 @@ void DownloadSession::load(const core::IConfigProviderPtr& sessionSection,
     if (section.readBool(u"AcrossAntimeridian", false)) {
         if (auto parts = std::dynamic_pointer_cast<const geo::IGeometryLonLatMultiPolygon>(vPolygon)) {
             vPolygon = std::make_shared<const geo::GeometryLonLatCrossingPolygon>(std::move(parts));
+        }
+    } else if (section.readBool(u"WalkByParts", false)) {
+        if (auto parts = std::dynamic_pointer_cast<const geo::IGeometryLonLatMultiPolygon>(vPolygon)) {
+            vPolygon = std::make_shared<const geo::GeometryLonLatPartsPolygon>(std::move(parts));
         }
     }
 

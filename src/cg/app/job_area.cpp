@@ -513,11 +513,22 @@ std::expected<Polygon, CliError> routeArea(const Job& job, const geo::GeometryLo
     return assemble(factory, pieces, cutAtSeam);
 }
 
-} // namespace
+// A new job's area of several parts is walked part by part, so that the count, the budget and the walk agree
+// (a crossing area is already marked).
+std::expected<std::shared_ptr<const geo::IGeometryLonLatPolygon>, CliError>
+markMultiPart(std::expected<std::shared_ptr<const geo::IGeometryLonLatPolygon>, CliError> area) {
+    if (!area || geo::isPartsArea(**area)) {
+        return area;
+    }
+    if (auto multi = std::dynamic_pointer_cast<const geo::IGeometryLonLatMultiPolygon>(*area)) {
+        return std::make_shared<const geo::GeometryLonLatPartsPolygon>(std::move(multi));
+    }
+    return area;
+}
 
 std::expected<std::shared_ptr<const geo::IGeometryLonLatPolygon>, CliError>
-buildArea(const Job& job, const geo::GeometryLonLatFactory& factory,
-          const geo::IProjection& corridorProjection, const std::function<void(const QString&)>& warn) {
+buildAreaOfKind(const Job& job, const geo::GeometryLonLatFactory& factory,
+                const geo::IProjection& corridorProjection, const std::function<void(const QString&)>& warn) {
     switch (job.areaKind) {
     case AreaKind::BBox:
         return rectangleArea(job, factory, warn);
@@ -529,6 +540,14 @@ buildArea(const Job& job, const geo::GeometryLonLatFactory& factory,
         break;
     }
     return refuse(QStringLiteral("no area given")); // parseJob refuses this earlier (job.cpp)
+}
+
+} // namespace
+
+std::expected<std::shared_ptr<const geo::IGeometryLonLatPolygon>, CliError>
+buildArea(const Job& job, const geo::GeometryLonLatFactory& factory,
+          const geo::IProjection& corridorProjection, const std::function<void(const QString&)>& warn) {
+    return markMultiPart(buildAreaOfKind(job, factory, corridorProjection, warn));
 }
 
 // frm_Main.pas:7624-7636: TLonLatPointFilterLine2Poly fed to CreateLonLatPolygonByLonLatPathAndFilter.

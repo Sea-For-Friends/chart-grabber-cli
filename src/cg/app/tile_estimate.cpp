@@ -35,10 +35,10 @@ struct Sample {
 
 qint64 legacyTileCount(const geo::ProjectionPtr& projection, const geo::IGeometryLonLatPolygon& area,
                        const AppContext& app) {
-    if (const auto* across = dynamic_cast<const geo::GeometryLonLatCrossingPolygon*>(&area)) {
+    if (const auto* parts = dynamic_cast<const geo::GeometryLonLatPartsPolygon*>(&area)) {
         // One rule per part: a part the projection left nothing of still takes its tile.
         return geo::TileIteratorDataProvider(projection, nullptr, 1,
-                                             geo::crossingParts(projection, *app.projectedFactory(), *across))
+                                             geo::crossingParts(projection, *app.projectedFactory(), *parts))
             .tilesTotal();
     }
     std::vector<geo::DoublePoint> scratch;

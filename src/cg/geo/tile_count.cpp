@@ -222,7 +222,7 @@ TileIteratorFactory::makeTileIterator(const ProjectionPtr& projection,
     // branch). Dereferencing *projected here instead would be UB, so the null case is special-cased
     // to skip straight to TileIteratorByPolygon, which already reproduces that same
     // empty-setup-for-a-null-polygon behavior.
-    if (const auto crossing = std::dynamic_pointer_cast<const GeometryLonLatCrossingPolygon>(lonLatPolygon)) {
+    if (const auto crossing = std::dynamic_pointer_cast<const GeometryLonLatPartsPolygon>(lonLatPolygon)) {
         return std::make_unique<TileIteratorByParts>(
             projection, crossingParts(projection, *geometryProjectedFactory_, *crossing), tilesToProcess,
             startPoint);
