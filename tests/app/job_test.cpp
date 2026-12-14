@@ -231,10 +231,10 @@ TEST(JobOutSuffix, FlagAndJobFileKeySetIt) {
 }
 
 TEST(JobOutSuffix, T0529_EveryBadValueIsAUsageErrorNamingTheOption) {
-    for (const QString& bad :
-         {QString(), QString(33, QLatin1Char('a')), QStringLiteral("a/b"), QStringLiteral("a\\b"),
-          QStringLiteral("x y"), QStringLiteral(".MBTiles"), QStringLiteral(".mbtiles"),
-          QStringLiteral(".part"), QStringLiteral(".PART")}) {
+    for (const QString& bad : {QString(), QString(33, QLatin1Char('a')), QStringLiteral("a/b"),
+                               QStringLiteral("a\\b"), QStringLiteral("x y"), QStringLiteral(".MBTiles"),
+                               QStringLiteral(".mbtiles"), QStringLiteral(".part"), QStringLiteral(".PART"),
+                               QStringLiteral("."), QStringLiteral(".."), QStringLiteral(".mbtiles.")}) {
         SCOPED_TRACE(bad.toStdString());
         expectUsageError({"estimate", "--source=s", "--bbox=1,2,3,4", "--out-suffix=" + bad}, "--out-suffix");
     }

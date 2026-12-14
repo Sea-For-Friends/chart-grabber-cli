@@ -184,6 +184,9 @@ QString setOutSuffix(Job& job, const QString& value, const QString&) {
             return Tr::tr("%1 may hold only letters, digits, '.', '_' and '-'").arg(quoted(value));
         }
     }
+    if (value.endsWith(QLatin1Char('.'))) {
+        return Tr::tr("%1 must not end with '.'").arg(quoted(value));
+    }
     if (value.endsWith(QLatin1String(".mbtiles"), Qt::CaseInsensitive)) {
         return Tr::tr("%1 must not end with .mbtiles: OpenCPN would load the file as a chart")
             .arg(quoted(value));
