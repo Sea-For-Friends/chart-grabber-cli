@@ -866,3 +866,35 @@ TEST(DownloadSessionSls, RoundTripKeepsTheSecondHole) {
     rig.load(y, lines, false);
     EXPECT_EQ(shapeOf(y.polygon()), (Shape{{kOuter, kHole1, kHole2}}));
 }
+
+// An area cut at the 180 degree meridian is saved with the mark and comes back as one; the same two parts
+// without the mark come back as they were (no key is written, as an older session has none).
+TEST(DownloadSessionSls, T0524_TheCrossingMarkIsWrittenAndReadBackAndAbsentOtherwise) {
+    Rig rig;
+    GeometryLonLatFactory factory;
+    auto builder = factory.makePolygonBuilder();
+    builder.addOuter(ptr({{170, 10}, {180, 10}, {180, 0}, {170, 0}}));
+    builder.addOuter(ptr({{-180, 10}, {-175, 10}, {-175, 0}, {-180, 0}}));
+    const auto parts =
+        std::dynamic_pointer_cast<const IGeometryLonLatMultiPolygon>(builder.makeStaticAndClear());
+    ASSERT_TRUE(parts != nullptr);
+
+    for (const bool marked : {true, false}) {
+        SCOPED_TRACE(marked);
+        PolygonPtr polygon = parts;
+        if (marked) {
+            polygon = std::make_shared<const cg::geo::GeometryLonLatCrossingPolygon>(parts);
+        }
+        DownloadSession x = makeSession(rig, kFlagRows[0], polygon);
+        const Saved saved = saveOf(x);
+        EXPECT_EQ(saved.has(QStringLiteral("AcrossAntimeridian")), marked);
+        Lines lines;
+        for (const QString& key : saved.keys()) {
+            lines.emplace_back(key, saved.get(key));
+        }
+        DownloadSession y;
+        rig.load(y, lines, false);
+        EXPECT_EQ(cg::geo::isCrossingArea(*y.polygon()), marked);
+        EXPECT_EQ(shapeOf(y.polygon()).size(), 2u); // both parts, in either case
+    }
+}

@@ -127,6 +127,23 @@ std::optional<RectI> tryProjectedPolygonToTileRect(const IProjection& projection
 
 PolygonSplit splitProjectedPolygon(const IProjection& projection, const IGeometryProjectedPolygon& polygon,
                                    int splitCount, qint64 tilesTotal) {
+    if (splitCount <= 0 || tilesTotal <= 0) {
+        Q_ASSERT(false);
+        return {};
+    }
+    const ProjectionPtr aliasedProjection = aliasNonOwning(projection);
+    TileIteratorPtr iterator;
+    if (const auto tileRect = tryProjectedPolygonToTileRect(projection, polygon)) {
+        // legacy comment (u_GeometryFunc.pas:972): "ToDo: make calculations faster than Iterator
+        // do" -- kept as brute force, exactly as legacy.
+        iterator = std::make_unique<TileIteratorByRect>(TileRect(aliasedProjection, *tileRect));
+    } else {
+        iterator = std::make_unique<TileIteratorByPolygon>(aliasedProjection, aliasNonOwning(polygon));
+    }
+    return splitByIterator(*iterator, splitCount, tilesTotal);
+}
+
+PolygonSplit splitByIterator(ITileIterator& iterator, int splitCount, qint64 tilesTotal) {
     PolygonSplit result;
     if (splitCount <= 0 || tilesTotal <= 0) {
         Q_ASSERT(false);
@@ -149,20 +166,10 @@ PolygonSplit splitProjectedPolygon(const IProjection& projection, const IGeometr
     result.startPoints.assign(static_cast<std::size_t>(effectiveSplitCount), PointI{});
     result.tilesCount.assign(static_cast<std::size_t>(effectiveSplitCount), 0);
 
-    const ProjectionPtr aliasedProjection = aliasNonOwning(projection);
-    TileIteratorPtr iterator;
-    if (const auto tileRect = tryProjectedPolygonToTileRect(projection, polygon)) {
-        // legacy comment (u_GeometryFunc.pas:972): "ToDo: make calculations faster than Iterator
-        // do" -- kept as brute force, exactly as legacy.
-        iterator = std::make_unique<TileIteratorByRect>(TileRect(aliasedProjection, *tileRect));
-    } else {
-        iterator = std::make_unique<TileIteratorByPolygon>(aliasedProjection, aliasNonOwning(polygon));
-    }
-
     int partIndex = 0;
     bool foundNextPart = true;
     PointI point;
-    while (iterator->next(point)) {
+    while (iterator.next(point)) {
         ++result.tilesCount[static_cast<std::size_t>(partIndex)];
 
         if (foundNextPart) {
@@ -178,6 +185,18 @@ PolygonSplit splitProjectedPolygon(const IProjection& projection, const IGeometr
         }
     }
     return result;
+}
+
+std::vector<TilePart> crossingParts(const ProjectionPtr& projection, const GeometryProjectedFactory& factory,
+                                    const IGeometryLonLatMultiPolygon& area) {
+    std::vector<TilePart> parts;
+    for (std::size_t i = 0; i < area.count(); ++i) {
+        std::vector<DoublePoint> scratch;
+        const auto projected = factory.createPolygonByLonLatPolygon(*projection, *area.item(i), scratch);
+        parts.push_back({std::dynamic_pointer_cast<const IGeometryProjectedSinglePolygon>(projected),
+                         projection->lonLatRect2PixelRectFloat(area.item(i)->bounds())});
+    }
+    return parts;
 }
 
 // --- TileIteratorFactory -----------------------------------------------------------------------
@@ -203,6 +222,11 @@ TileIteratorFactory::makeTileIterator(const ProjectionPtr& projection,
     // branch). Dereferencing *projected here instead would be UB, so the null case is special-cased
     // to skip straight to TileIteratorByPolygon, which already reproduces that same
     // empty-setup-for-a-null-polygon behavior.
+    if (const auto crossing = std::dynamic_pointer_cast<const GeometryLonLatCrossingPolygon>(lonLatPolygon)) {
+        return std::make_unique<TileIteratorByParts>(
+            projection, crossingParts(projection, *geometryProjectedFactory_, *crossing), tilesToProcess,
+            startPoint);
+    }
     if (projected) {
         if (const auto tileRect = tryProjectedPolygonToTileRect(*projection, *projected)) {
             return std::make_unique<TileIteratorByRect>(TileRect(projection, *tileRect), tilesToProcess,
@@ -216,14 +240,16 @@ TileIteratorFactory::makeTileIterator(const ProjectionPtr& projection,
 
 TileIteratorDataProvider::TileIteratorDataProvider(ProjectionPtr projection,
                                                    std::shared_ptr<const IGeometryProjectedPolygon> polygon,
-                                                   int partsCount)
-    : projection_(std::move(projection)), polygon_(std::move(polygon)), partsCountRequested_(partsCount) {
+                                                   int partsCount, std::vector<TilePart> crossing)
+    : projection_(std::move(projection)), polygon_(std::move(polygon)), partsCountRequested_(partsCount),
+      crossing_(std::move(crossing)) {
     Q_ASSERT(partsCountRequested_ >= 1);
 }
 
 void TileIteratorDataProvider::prepareCountLocked() const {
     if (tilesTotal_ == -1) {
-        tilesTotal_ = calcTileCountInProjectedPolygon(*projection_, *polygon_);
+        tilesTotal_ = !crossing_.empty() ? TileIteratorByParts(projection_, crossing_).tilesTotal()
+                                         : calcTileCountInProjectedPolygon(*projection_, *polygon_);
     }
 }
 
@@ -250,14 +276,21 @@ void TileIteratorDataProvider::ensureSplit() const {
 
     prepareCountLocked();
     if (partsCountRequested_ == 1 || tilesTotal_ < 2) {
-        const RectI tileRect =
-            roundRect(projection_->pixelRectFloat2TileRectFloat(polygon_->bounds()), RectRounding::Outside);
+        const RectI tileRect = !crossing_.empty()
+                                   ? TileIteratorByParts(projection_, crossing_).tilesRect().rect()
+                                   : roundRect(projection_->pixelRectFloat2TileRectFloat(polygon_->bounds()),
+                                               RectRounding::Outside);
         startPoints_ = {tileRect.topLeft()};
         tilesCount_ = {tilesTotal_};
         partsCount_ = 1;
     } else {
-        PolygonSplit split =
-            splitProjectedPolygon(*projection_, *polygon_, partsCountRequested_, tilesTotal_);
+        PolygonSplit split = [&] {
+            if (!crossing_.empty()) {
+                TileIteratorByParts walk(projection_, crossing_);
+                return splitByIterator(walk, partsCountRequested_, tilesTotal_);
+            }
+            return splitProjectedPolygon(*projection_, *polygon_, partsCountRequested_, tilesTotal_);
+        }();
         startPoints_ = std::move(split.startPoints);
         tilesCount_ = std::move(split.tilesCount);
         partsCount_ = static_cast<int>(startPoints_.size());

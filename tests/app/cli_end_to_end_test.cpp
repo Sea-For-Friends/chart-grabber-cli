@@ -16,8 +16,12 @@
 #include "cg/core/platform/termination_signal.h"
 #include "cg/core/platform/test_support.h"
 #include "cg/geo/config_provider_helpers.h"
+#include "cg/geo/datum.h"
 #include "cg/geo/geometry_factory.h"
 #include "cg/geo/geometry_lonlat.h"
+#include "cg/geo/projection_set.h"
+#include "cg/geo/projection_type.h"
+#include "cg/geo/tile_count.h"
 #include "cg/storage/sqlite/sqlite_db.h"
 
 #include <QBuffer>
@@ -2379,4 +2383,97 @@ TEST_F(CliEndToEnd, T0472_SourceUserAgentIsNeverSwitched) {
     ASSERT_EQ(log.size(), 1);
     EXPECT_EQ(userAgentOfRequest(log[0]), QByteArrayLiteral("my-charts"));
     EXPECT_EQ(switchLines(c.err), 0) << qPrintable(c.err);
+}
+
+// ---- An area across the 180 degree meridian
+// ---------------------------------------------------------------------
+
+namespace {
+
+// The request paths of the two halves of the box 100,-40,-100,40 (100..180 and -180..-100) at the zooms, as
+// two separate rectangles; zoom 0 is one tile for both.
+QStringList halfPaths(int maxZoom) {
+    static const cg::geo::ProjectionSetFactory factory{
+        cg::geo::HashSeed{}, std::make_shared<const cg::geo::DatumFactory>(cg::geo::HashSeed{})};
+    const auto set = factory.byCode(cg::geo::kProjEpsgGoogle, cg::geo::kTileSplitQuadrate256x256);
+    const cg::geo::GeometryLonLatFactory lonLat;
+    const cg::geo::TileIteratorFactory iterators(std::make_shared<const cg::geo::GeometryProjectedFactory>());
+    QStringList paths;
+    for (const auto& half : {lonLat.createPolygonByRect({100, 40, 180, -40}),
+                             lonLat.createPolygonByRect({-180, 40, -100, -40})}) {
+        for (int zoom = 0; zoom <= maxZoom; ++zoom) {
+            auto iterator = iterators.makeTileIterator(set->zoom(static_cast<quint8>(zoom)), half);
+            cg::geo::PointI tile;
+            while (iterator->next(tile)) {
+                paths.push_back(u"/%1/%2/%3.png"_s.arg(zoom).arg(tile.x()).arg(tile.y()));
+            }
+        }
+    }
+    paths.sort();
+    paths.removeDuplicates();
+    return paths;
+}
+
+} // namespace
+
+// `run` over a box with west above east: one job, every tile of both halves asked for once, one file with the
+// bounds across the whole width and a line that names the width; a base map and an overlay alike.
+TEST_F(CliEndToEnd, T0524_RunOfABoxAcross180FetchesTheUnionOfTheHalvesOnceIntoOneFilePerSource) {
+    servePyramid();
+    writeMaxTwo();
+    const QString overlay = outDir() + u"/over.mbtiles"_s;
+    const Captured c =
+        runCapture(QStringList{u"run"_s, u"--source"_s, u"Template Map"_s, u"--overlay"_s, u"Max Two Map"_s,
+                               u"--overlay-out"_s, overlay, u"--bbox"_s, u"100,-40,-100,40"_s, u"--zooms"_s,
+                               u"0-3"_s, u"--out"_s, outFile()} +
+                   common());
+    ASSERT_EQ(c.rc, 0) << qPrintable(c.err);
+    EXPECT_TRUE(c.err.contains(u"warning: bounding box: west is above east; the area goes across the 180° "
+                               u"meridian and is 160° wide\n"_s))
+        << qPrintable(c.err);
+    // the base map asked for zooms 0-3, the overlay (it stops at zoom 2) for 0-2 at the same URLs
+    QStringList expected = halfPaths(3) + halfPaths(2);
+    expected.sort();
+    EXPECT_EQ(requested(), expected);
+    EXPECT_EQ(rows(outFile()), QString::number(halfPaths(3).size()));
+    EXPECT_EQ(rows(overlay), QString::number(halfPaths(2).size()));
+    for (const QString& file : {outFile(), overlay}) {
+        EXPECT_EQ(scalar(file, "SELECT substr(value, 1, 13) FROM metadata WHERE name='bounds'"),
+                  u"-180.00000000"_s);
+        EXPECT_TRUE(
+            scalar(file, "SELECT value FROM metadata WHERE name='bounds'").contains(u",180.00000000,"_s));
+    }
+    // zoom 0 is one tile in the file, once
+    EXPECT_EQ(scalar(outFile(), "SELECT count(*) FROM tiles WHERE zoom_level=0"), u"1"_s);
+}
+
+// An interrupted run leaves a session that holds both parts and the mark; the second run continues it,
+// fetches only the rest and exports one file with the tiles of both halves.
+TEST_F(CliEndToEnd, T0524_ASessionOfAnAreaAcross180KeepsBothPartsAndTheSecondRunContinuesIt) {
+    servePyramid(400);
+    const QStringList args =
+        QStringList{u"run"_s,     u"--source"_s, u"Template Map"_s, u"--bbox"_s, u"100,-40,-100,40"_s,
+                    u"--zooms"_s, u"1-3"_s,      u"--out"_s,        outFile()} +
+        common();
+    const Captured first = runInterrupted(args, 2);
+    ASSERT_EQ(first.rc, 130) << qPrintable(first.err);
+    const QStringList files = sessionFiles();
+    ASSERT_FALSE(files.isEmpty());
+    const QByteArray saved = readAll(files.first());
+    EXPECT_TRUE(saved.contains("AcrossAntimeridian=1")) << qPrintable(files.first());
+    EXPECT_TRUE(saved.contains("PointLon_0=100\r\n") || saved.contains("PointLon_0=100\n"));
+    EXPECT_TRUE(saved.contains("PointLon_5=-180")); // the second part follows the separator
+    const qsizetype afterFirst = requestCount();
+    QStringList all = requested();
+
+    const Captured second = runCapture(args);
+    ASSERT_EQ(second.rc, 0) << qPrintable(second.err);
+    EXPECT_LT(requestCount() - afterFirst, static_cast<qsizetype>(halfPaths(3).size()));
+    all.append(requested(afterFirst));
+    all.removeDuplicates();
+    all.sort();
+    QStringList expected = halfPaths(3).filter(QRegularExpression(u"^/[123]/"_s));
+    expected.sort();
+    EXPECT_EQ(all, expected);
+    EXPECT_EQ(rows(outFile()), QString::number(expected.size()));
 }

@@ -8,7 +8,11 @@
 
 #include <QtGlobal>
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
 #include <utility>
+#include <vector>
 
 namespace cg::geo {
 namespace {
@@ -208,6 +212,8 @@ TileIteratorByPolygon::TileIteratorByPolygon(ProjectionPtr projection,
         multiProjected_ = multi;
         if (multi->count() == 1) {
             singleLine_ = multi->item(0);
+        } else {
+            computeColumnRanges();
         }
     } else {
         // legacy: Assert(False); MakeEmptySetup; Exit -- neither concrete hierarchy implements
@@ -227,6 +233,41 @@ void TileIteratorByPolygon::makeEmptySetup() {
     rect_ = TileRect(projection_, RectI{});
     startPoint_ = PointI{0, 0};
     reset();
+}
+
+void TileIteratorByPolygon::computeColumnRanges() {
+    // A part meets the pixel box of column c when its bounds do (isIntersecProjectedRect is inclusive):
+    // ceil(left) - 1 <= c <= floor(right), in tile units (a division by 256, exact).
+    std::vector<std::pair<int, int>> ranges;
+    for (std::size_t i = 0; i < multiProjected_->count(); ++i) {
+        const DoubleRect tiles =
+            projection_->pixelRectFloat2TileRectFloat(multiProjected_->item(i)->bounds());
+        ranges.emplace_back(static_cast<int>(std::ceil(tiles.left)) - 1,
+                            static_cast<int>(std::floor(tiles.right)));
+    }
+    std::ranges::sort(ranges);
+    columnRanges_.clear();
+    for (const auto& range : ranges) {
+        if (!columnRanges_.empty() && range.first <= columnRanges_.back().second + 1) {
+            columnRanges_.back().second = std::max(columnRanges_.back().second, range.second);
+        } else {
+            columnRanges_.push_back(range);
+        }
+    }
+}
+
+bool TileIteratorByPolygon::advanceToPartColumn(const RectI& r) {
+    const int x = current_.x();
+    const auto it = std::ranges::lower_bound(columnRanges_, x, {}, &std::pair<int, int>::second);
+    if (it == columnRanges_.end()) {
+        current_.rx() = r.right;
+        return false;
+    }
+    if (it->first > x) { // the same move to a new column as the end of next()'s inner loop
+        current_.rx() = it->first;
+        current_.ry() = r.top;
+    }
+    return current_.x() < r.right;
 }
 
 bool TileIteratorByPolygon::internalIntersectPolygon(const DoubleRect& r) {
@@ -253,6 +294,9 @@ bool TileIteratorByPolygon::next(PointI& tile) {
     const RectI r = rect_.rect();
     bool result = false;
     while (current_.x() < r.right) {
+        if (!columnRanges_.empty() && !advanceToPartColumn(r)) {
+            break;
+        }
         while (current_.y() < r.bottom) {
             const DoubleRect pixelRect = projection_->tilePos2PixelRectFloat(current_);
             if (internalIntersectPolygon(pixelRect)) {
@@ -291,6 +335,156 @@ qint64 TileIteratorByPolygon::tilesTotal() {
     // deviation from legacy).
     if (tilesTotal_ < 0) {
         tilesTotal_ = calcTileCountInProjectedPolygon(*projection_, *polygon_);
+    }
+    return tilesTotal_;
+}
+
+// --- TileIteratorByParts ---------------------------------------------------------------------
+
+namespace {
+
+constexpr double kTileEdgePixels = 256.0;
+constexpr double kHair = 1e-6; // pixels
+constexpr double kThinPixels = 2.0;
+
+// The part meets the box of the tile shrunk by the hair.
+bool outlineHit(const IProjection& projection, const IGeometryProjectedSinglePolygon& polygon, int x, int y) {
+    const DoubleRect box = projection.tilePos2PixelRectFloat(PointI{x, y});
+    return polygon.isRectIntersectPolygon(
+        DoubleRect{box.left + kHair, box.top + kHair, box.right - kHair, box.bottom - kHair});
+}
+
+RectI emptyIfNone(const RectI& r) {
+    return r.right > r.left && r.bottom > r.top ? r : RectI{};
+}
+
+} // namespace
+
+TileIteratorByParts::TileIteratorByParts(ProjectionPtr projection, std::vector<TilePart> parts,
+                                         qint64 tilesToProcess, std::optional<PointI> startPoint)
+    : projection_(std::move(projection)), rect_(projection_, RectI{}), tilesTotal_(tilesToProcess),
+      stopOnProcessedTilesCount_(tilesToProcess != -1) {
+    const RectI world = projection_->tileRect();
+    RectI all{};
+    bool first = true;
+    for (const TilePart& given : parts) {
+        const DoubleRect b = given.bounds;
+        Part part;
+        part.polygon = given.polygon;
+        part.forced = !part.polygon;
+        // The tiles whose box, shrunk by the hair, meets the bounds (the test is inclusive).
+        part.tiles = RectI{static_cast<int>(std::ceil((b.left + kHair) / kTileEdgePixels)) - 1,
+                           static_cast<int>(std::ceil((b.top + kHair) / kTileEdgePixels)) - 1,
+                           static_cast<int>(std::floor((b.right - kHair) / kTileEdgePixels)) + 1,
+                           static_cast<int>(std::floor((b.bottom - kHair) / kTileEdgePixels)) + 1};
+        if (part.tiles.right <= part.tiles.left || part.tiles.bottom <= part.tiles.top) {
+            const int x = static_cast<int>(std::floor((b.left + b.right) / 2 / kTileEdgePixels));
+            const int y = static_cast<int>(std::floor((b.top + b.bottom) / 2 / kTileEdgePixels));
+            part.tiles = RectI{x, y, x + 1, y + 1};
+            part.forced = true; // without the test: the tile of the part
+        }
+        part.tiles.left = std::max(part.tiles.left, world.left);
+        part.tiles.top = std::max(part.tiles.top, world.top);
+        part.tiles.right = std::min(part.tiles.right, world.right);
+        part.tiles.bottom = std::min(part.tiles.bottom, world.bottom);
+        part.tiles = emptyIfNone(part.tiles);
+        if (part.tiles.right <= part.tiles.left) {
+            continue;
+        }
+        // A part under two pixels in one direction may be thinned by the projection to a sliver that touches
+        // no tile: only then it takes the tiles of its bounds.
+        if (!part.forced && std::min(b.right - b.left, b.bottom - b.top) < kThinPixels) {
+            bool any = false;
+            for (int x = part.tiles.left; x < part.tiles.right && !any; ++x) {
+                for (int y = part.tiles.top; y < part.tiles.bottom && !any; ++y) {
+                    any = outlineHit(*projection_, *part.polygon, x, y);
+                }
+            }
+            part.forced = !any;
+        }
+        if (first) {
+            all = part.tiles;
+            first = false;
+        } else {
+            all = RectI{std::min(all.left, part.tiles.left), std::min(all.top, part.tiles.top),
+                        std::max(all.right, part.tiles.right), std::max(all.bottom, part.tiles.bottom)};
+        }
+        parts_.push_back(std::move(part));
+    }
+    given_ = std::move(parts);
+    rect_ = TileRect(projection_, all);
+    startPoint_ = startPoint.value_or(all.topLeft());
+    current_ = startPoint_;
+}
+
+bool TileIteratorByParts::hit(int x, int y) const {
+    for (const Part& part : parts_) {
+        if (x < part.tiles.left || x >= part.tiles.right || y < part.tiles.top || y >= part.tiles.bottom) {
+            continue;
+        }
+        if (part.forced) {
+            return true;
+        }
+        if (outlineHit(*projection_, *part.polygon, x, y)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool TileIteratorByParts::next(PointI& tile) {
+    if (stopOnProcessedTilesCount_ && processedTilesCount_ >= tilesTotal_) {
+        return false;
+    }
+    const RectI r = rect_.rect();
+    while (current_.x() < r.right) {
+        const int x = current_.x();
+        int rowFrom = std::numeric_limits<int>::max();
+        int rowTo = std::numeric_limits<int>::min();
+        int nextColumn = std::numeric_limits<int>::max();
+        for (const Part& part : parts_) {
+            if (x >= part.tiles.left && x < part.tiles.right) {
+                rowFrom = std::min(rowFrom, part.tiles.top);
+                rowTo = std::max(rowTo, part.tiles.bottom);
+            } else if (part.tiles.left > x) {
+                nextColumn = std::min(nextColumn, part.tiles.left);
+            }
+        }
+        if (rowTo == std::numeric_limits<int>::min()) { // no part here: the next column of a part
+            if (nextColumn == std::numeric_limits<int>::max()) {
+                break;
+            }
+            current_ = PointI{nextColumn, r.top};
+            continue;
+        }
+        for (int y = std::max(current_.y(), rowFrom); y < rowTo; ++y) {
+            if (hit(x, y)) {
+                current_.ry() = y + 1;
+                tile = PointI{x, y};
+                ++processedTilesCount_;
+                return true;
+            }
+        }
+        current_ = PointI{x + 1, r.top};
+    }
+    current_.rx() = r.right;
+    return false;
+}
+
+void TileIteratorByParts::reset() {
+    processedTilesCount_ = 0;
+    current_ = startPoint_;
+}
+
+qint64 TileIteratorByParts::tilesTotal() {
+    if (tilesTotal_ < 0) {
+        TileIteratorByParts walk(projection_, given_);
+        qint64 count = 0;
+        PointI tile;
+        while (walk.next(tile)) {
+            ++count;
+        }
+        tilesTotal_ = count;
     }
     return tilesTotal_;
 }

@@ -128,6 +128,10 @@ written: …/charts/Sentinel2-Cloudless-2025.mbtiles  100 tiles  564.0 KB
 - `--bbox` is the area as west, south, east, north in decimal degrees, with `.` as the decimal point. Longitude comes
   first: W,S,E,N. West and south are negative. The program cannot tell a swapped pair from a real area; check the
   tile count in the estimate. The example is the Cowes end of the Solent.
+- An area can cross the 180° meridian (the date line). Give west above east: `--bbox=179,-18,-178,-17` is the area
+  from 179° east, over 180°, to 178° west. You still get one chart file. The program prints one line with the width of
+  the area. Longitudes stay between -180 and 180. If west above east would make an area wider than 270°, the program
+  stops and asks if west and east are swapped (`--bbox=24.9,59.3,24.5,59.5` is such a case).
 - To find the numbers for your own area, point at its south-west and north-east corners in OpenCPN and read the
   cursor position in the status bar, or read them off any web map. Convert degrees and minutes to decimal degrees:
   50° 44.4' N is 50.74, 1° 20.4' W is -1.34.
@@ -242,7 +246,7 @@ total       59749  59749                             ~319.6 MB
 - `to download` is the expected size. `(assumed)` after it means the cache holds no tile of this source yet, so the
   program assumes 20 KB per tile; change the guess with `--assume-tile-kb=N`. Once some tiles are cached, it uses
   their real mean size.
-- `bbox` counts the tiles of the rectangle around the area. It differs from `tiles` only for a route (section 6).
+- `bbox` counts the tiles of the rectangle around the area. It differs from `tiles` only for a route (section 6). For an area across the 180° meridian it is the sum of the rectangles of the two sides, not one rectangle round the whole world.
 
 ## 4. How to continue an interrupted download
 
@@ -378,8 +382,17 @@ written: …/charts/yarmouth-cowes.mbtiles  147 tiles  716.0 KB
 - `--corridor-nm` is the total width in nautical miles: `1` means half a mile on each side of the route.
 - Export the route from OpenCPN's Route Manager as GPX. A track works too. The program takes the first route of the
   file, or the first track if there is no route; choose another one by its name with `--route-name="…"`.
+- A route can cross the 180° meridian. If two points that follow each other are more than 180° apart in longitude
+  (179 and -179), the program goes the short way round the globe. The corridor is not cut at 180°, and you get one chart
+  file with the tiles on both sides. A route and its corridor that reach round the whole world are refused: cut such a
+  route into shorter ones. A GPX point with a longitude beyond 180° is not valid and is dropped, with a warning.
 - An area can also be a polygon drawn in SAS.Planet and saved as a `.hlg` file: `--polygon=FILE.hlg`. Give only one of
-  `--bbox`, `--route` and `--polygon`.
+  `--bbox`, `--route` and `--polygon`. A `.hlg` file may hold longitudes beyond 180° (up to 360°): they mean the same
+  place round the world, the ring is cut at 180°, and the program prints a warning. To cross 180° in such a file, write
+  the points past 180 (179 and 181), not 179 and -179. An edge that is longer than 180° of longitude (from 179 to -179, or
+  from -170 to 170) is refused with exit 3, because it is not clear which way round the world it goes: put a vertex in the
+  middle of the edge, or write the longitudes past 180. A ring from -180 to 180 that covers the whole width of the world
+  is still accepted. A GPX point beyond 180° is dropped, as before.
 
 ## 7. How to use a job file instead of long command lines
 
@@ -907,9 +920,9 @@ Job options (flags or --job FILE, section [Job]):
     --job=FILE                      read the options below from an INI job file
     --source=ID                     base map: GUID (with or without braces) or name
     --overlay=ID                    overlay layer: GUID or name
-    --bbox=W,S,E,N                  area: rectangle in decimal degrees, '.' as decimal point
-    --polygon=FILE                  area: .hlg selection file
-    --route=FILE                    area: GPX file, the route to follow
+    --bbox=W,S,E,N                  area: rectangle in decimal degrees, '.' as decimal point; W above E crosses 180°
+    --polygon=FILE                  area: .hlg selection file; longitudes beyond 180° wrap, an edge over 180° is refused
+    --route=FILE                    area: GPX file, the route to follow; it may cross 180°
     --route-name=NAME               which route or track of the GPX file, by its name
     --corridor-nm=N                 total width of the corridor in nautical miles; required with --route
     --zooms=LIST                    zoom levels, 0-based, such as 8-12,14
@@ -1028,10 +1041,17 @@ Two sources have this name (this happens with the full catalogue, section 12). U
 **`error: Please select at least one zoom`** (exit 3)
 `--zooms` is missing.
 
-**`error: bounding box: west must be below east and south below north (an area across the 180° meridian is not supported)`** (exit 3)
+**`error: bounding box: south must be below north`** (exit 3)
 The four numbers are in the wrong order; it is west, south, east, north. If you swap longitude and latitude
 (`--bbox=50.74,-1.34,50.78,-1.24`) the program accepts it as a different place in the world; check the tile count
-in the estimate. An area that crosses the 180° meridian has to be split into two charts.
+in the estimate.
+
+**`error: bounding box: west and east are the same longitude, the box has no width`** (exit 3)
+West and east are the same line (180 and -180 are the same line too). Give two different values.
+
+**`error: bounding box: west 24.9 is above east 24.5, which makes an area 359.6° wide across the 180° meridian; are west and east swapped?`** (exit 3)
+West above east means an area across 180°. This one would be wider than 270°, so the program asks. Swap the two
+numbers if you meant a small box.
 
 **`error: the area is too large at zoom 21 (0-based): more than 2147483647 tiles; choose a smaller area or lower zooms`** (exit 3)
 The area at that zoom level holds more tiles than the program can count. Lower the zoom or shrink the area.

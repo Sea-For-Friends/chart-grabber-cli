@@ -9,6 +9,7 @@
 #include "cg/app/probe.h"
 #include "cg/app/snapshot.h"
 #include "cg/core/platform/file_ops.h"
+#include "cg/geo/geometry_lonlat.h"
 #include "cg/region/export_mbtiles.h"
 #include "cg/region/export_provider_mbtiles.h"
 #include "cg/region/region_process_progress_info.h"
@@ -23,6 +24,7 @@
 #include <condition_variable>
 #include <filesystem>
 #include <mutex>
+#include <span>
 #include <stop_token>
 #include <thread>
 
@@ -79,6 +81,75 @@ core::Result<qint64> countTiles(const QString& part) {
         return std::unexpected(step.error());
     }
     return stmt->columnInt64(0);
+}
+
+// The ported exporter writes the centre of the whole band for an area cut at 180 (longitude 0). The centre of
+// the file is a point inside the area, in the part that is wider in longitude: the middle of its box, else
+// the mean of its corners, else its first corner.
+core::Result<void> writeCentreInsideArea(const QString& part, const geo::GeometryLonLatCrossingPolygon& area,
+                                         quint8 minZoom) {
+    std::shared_ptr<const geo::IGeometryLonLatSinglePolygon> widest;
+    for (std::size_t i = 0; i < area.count(); ++i) {
+        const auto& candidate = area.item(i);
+        const auto size = [](const geo::LonLatRect& r) { return r.right - r.left; };
+        if (!widest || size(candidate->bounds()) > size(widest->bounds())) {
+            widest = candidate;
+        }
+    }
+    if (!widest) {
+        return {};
+    }
+    const auto inRing = [](std::span<const geo::LonLat> ring, geo::LonLat p) { // even-odd, lon/lat
+        bool in = false;
+        for (std::size_t i = 0, j = ring.size() - 1; i < ring.size(); j = i++) {
+            if ((ring[i].lat > p.lat) != (ring[j].lat > p.lat) &&
+                p.lon < (ring[j].lon - ring[i].lon) * (p.lat - ring[i].lat) / (ring[j].lat - ring[i].lat) +
+                            ring[i].lon) {
+                in = !in;
+            }
+        }
+        return in;
+    };
+    const auto inside = [&](geo::LonLat p) {
+        if (!inRing(widest->outerBorder()->points(), p)) {
+            return false;
+        }
+        for (std::size_t h = 0; h < widest->holeCount(); ++h) {
+            if (inRing(widest->holeBorder(h)->points(), p)) {
+                return false;
+            }
+        }
+        return true;
+    };
+    const auto points = widest->outerBorder()->points();
+    geo::LonLat mean{0, 0};
+    for (const geo::LonLat& p : points) {
+        mean.lon += p.lon / static_cast<double>(points.size());
+        mean.lat += p.lat / static_cast<double>(points.size());
+    }
+    geo::LonLat centre = points.front();
+    for (const geo::LonLat& candidate : {widest->bounds().center(), mean}) {
+        if (inside(candidate)) {
+            centre = candidate;
+            break;
+        }
+    }
+    auto db = storage::sqlite::SqliteDb::open(part, storage::sqlite::SqliteDb::OpenMode::ReadWrite);
+    if (!db) {
+        return std::unexpected(db.error());
+    }
+    const QByteArray sql = "UPDATE metadata SET value='" + QByteArray::number(centre.lon, 'f', 8) + "," +
+                           QByteArray::number(centre.lat, 'f', 8) + "," + QByteArray::number(minZoom) +
+                           "' WHERE name='center'";
+    const auto done = db->exec(sql);
+    if (!done) {
+        return std::unexpected(done.error());
+    }
+    if (*done != 1) { // the exporter wrote one centre row; anything else is a file this code does not know
+        return core::fail(core::ErrorCode::IoError,
+                          QStringLiteral("the centre of the MBTiles file was not written"));
+    }
+    return {};
 }
 
 } // namespace
@@ -204,6 +275,13 @@ ExportResult exportSource(const ResolvedSource& source, const Job& job,
         return failed(part, ExportOutcome::Empty,
                       QCoreApplication::translate("cg::app", "no tiles of %1 in the cache for this area")
                           .arg(source.name));
+    }
+
+    if (const auto* across = dynamic_cast<const geo::GeometryLonLatCrossingPolygon*>(area.get())) {
+        const quint8 minZoom = source.zooms.front();
+        if (const auto written = writeCentreInsideArea(part, *across, minZoom); !written) {
+            return failed(part, ExportOutcome::Failed, written.error().what());
+        }
     }
 
     // --overwrite must replace the old file and never lose it on a failure. POSIX rename(2) does that

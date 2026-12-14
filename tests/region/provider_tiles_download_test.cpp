@@ -576,3 +576,121 @@ TEST(ProviderTilesDownload, ResumeFromAnUnreadableFileRaises) {
     const QString text = messageOf([&] { (void)provider.startBySls(dir.path(), false); });
     EXPECT_TRUE(text.contains(dir.path())) << text.toStdString();
 }
+
+// ---- An area cut at the 180 degree meridian
+// ---------------------------------------------------------------------
+
+namespace {
+
+// The parts lon 160..180 and lon -180..-135 (the inner edge on a tile border at z6), lat 30..-10.
+cg::region::PolygonPtr twoParts(const World& w) {
+    auto builder = w.lonLat->makePolygonBuilder();
+    builder.addPolygon(*w.rect(160, 30, 180, -10));
+    builder.addPolygon(*w.rect(-180, 30, -135, -10));
+    return std::dynamic_pointer_cast<const cg::geo::IGeometryLonLatMultiPolygon>(
+        builder.makeStaticAndClear());
+}
+
+cg::region::PolygonPtr acrossArea(const World& w) {
+    auto builder = w.lonLat->makePolygonBuilder();
+    builder.addPolygon(*w.rect(160, 30, 180, -10));
+    builder.addPolygon(*w.rect(-180, 30, -135, -10));
+    const auto multi =
+        std::dynamic_pointer_cast<const cg::geo::IGeometryLonLatMultiPolygon>(builder.makeStaticAndClear());
+    return std::make_shared<const cg::geo::GeometryLonLatCrossingPolygon>(multi);
+}
+
+// The tiles of the two parts as two separate rectangles, at the zooms.
+std::vector<Tile> bothHalves(const World& w, const std::vector<quint8>& zooms) {
+    std::vector<Tile> tiles;
+    for (const auto& half : {w.rect(160, 30, 180, -10), w.rect(-180, 30, -135, -10)}) {
+        for (const quint8 zoom : zooms) {
+            auto iterator = w.iterators->makeTileIterator(w.map->projectionSet()->zoom(zoom), half);
+            PointI tile;
+            while (iterator->next(tile)) {
+                tiles.emplace_back(zoom, tile.x(), tile.y());
+            }
+        }
+    }
+    std::ranges::sort(tiles);
+    tiles.erase(std::unique(tiles.begin(), tiles.end()), tiles.end()); // zoom 0 is one tile for both
+    return tiles;
+}
+
+} // namespace
+
+// The crossing area is asked for tile by tile as the two halves are, once each, with one worker and with
+// three.
+TEST(ProviderTilesDownload, T0524_CrossingAreaRequestsTheUnionOfTheHalvesOnceAtEveryZoom) {
+    const std::vector<quint8> zooms{0, 1, 2, 3, 6};
+    for (const int split : {1, 3, 4}) {
+        SCOPED_TRACE(split);
+        World w;
+        const std::vector<Tile> expected = bothHalves(w, zooms);
+        auto& provider = w.start();
+        auto runs = provider.startProcess(acrossArea(w), w.params(zooms, split));
+        ASSERT_TRUE(w.subsystem->waitForRequests(expected.size(), kFailureBound));
+        cancelAndDestroy(runs);
+        const std::vector<Tile> got = tilesOf(w.subsystem->requests());
+        EXPECT_EQ(got.size(), expected.size()); // none twice, none missing
+        EXPECT_EQ(sorted(got), expected);
+    }
+}
+
+// A session of a crossing area, saved after ten tiles, continues with the tiles after the tenth and nothing
+// else.
+TEST(ProviderTilesDownload, T0524_ResumeOfACrossingSessionContinuesTheWalkOfAllItsParts) {
+    const std::vector<quint8> zooms{6};
+    std::vector<Tile> all;
+    {
+        World w;
+        auto& provider = w.start();
+        auto runs = provider.startProcess(acrossArea(w), w.params(zooms, 1));
+        const std::size_t total = bothHalves(w, zooms).size();
+        ASSERT_TRUE(w.subsystem->waitForRequests(total, kFailureBound));
+        cancelAndDestroy(runs);
+        all = tilesOf(w.subsystem->requests());
+        ASSERT_EQ(all.size(), total);
+    }
+    constexpr int kDone = 10;
+    const auto [zoom, lastX, lastY] = all[kDone - 1];
+    SlsFile file(session(
+        kGuidText,
+        QStringLiteral("Zoom=7\nZoomArr=7\n") +
+            QStringLiteral("PointLon_0=160\nPointLat_0=30\nPointLon_1=180\nPointLat_1=30\nPointLon_2=180\n"
+                           "PointLat_2=-10\nPointLon_3=160\nPointLat_3=-10\nPointLon_4=NAN\nPointLat_4=NAN\n"
+                           "PointLon_5=-180\nPointLat_5=30\nPointLon_6=-135\nPointLat_6=30\nPointLon_7=-135\n"
+                           "PointLat_7=-10\nPointLon_8=-180\nPointLat_8=-10\nAcrossAntimeridian=1\n") +
+            QStringLiteral("StartX=%1\nStartY=%2\nLastSuccessfulStartX=%1\nLastSuccessfulStartY=%2\n"
+                           "LastProcessedCount=%3\nProcessed=%3\nWorkersCount=1\nWorkerIndex=0\n")
+                .arg(lastX)
+                .arg(lastY)
+                .arg(kDone)));
+    ASSERT_EQ(zoom, 6);
+    World w;
+    auto& provider = w.start();
+    auto runs = std::vector<DownloadSessionRun>{};
+    runs.push_back(provider.startBySls(file.path, false));
+    const std::size_t rest = all.size() - kDone;
+    ASSERT_TRUE(w.subsystem->waitForRequests(rest, kFailureBound));
+    cancelAndDestroy(runs);
+    EXPECT_EQ(tilesOf(w.subsystem->requests()), std::vector<Tile>(all.begin() + kDone, all.end()));
+}
+
+// The same two parts without the mark, as a session of an older version holds them: the budget is the count
+// (96), the walk has 104 tiles (the column that touches -135 as well), so the download stops after 96 and the
+// last column of the west part, x = 63, is never asked for (8 tiles), while the touching column x = 8 is.
+TEST(ProviderTilesDownload, T0524_TwoPartsWithoutTheMarkStopAtTheCountAndLeaveOutTheHighColumn) {
+    World w;
+    auto& provider = w.start();
+    auto runs = provider.startProcess(twoParts(w), w.params({6}, 1));
+    ASSERT_TRUE(w.subsystem->waitForRequests(96, kFailureBound));
+    cancelAndDestroy(runs);
+    const auto got = sorted(tilesOf(w.subsystem->requests()));
+    ASSERT_EQ(got.size(), 96u);
+    const auto wanted = bothHalves(w, {6});
+    const auto missing =
+        std::ranges::count_if(wanted, [&](const Tile& t) { return !std::ranges::binary_search(got, t); });
+    EXPECT_EQ(missing, 8);
+    EXPECT_TRUE(std::ranges::any_of(got, [](const Tile& t) { return std::get<1>(t) == 8; }));
+}

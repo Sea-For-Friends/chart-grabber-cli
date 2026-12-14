@@ -35,6 +35,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <vector>
 
 namespace cg::app {
 
@@ -255,22 +256,34 @@ std::optional<QString> refusalForDownload(const maptype::IMapType& map) {
 // DEVIATION: a refusal guard; the count itself stays legacy (tile_count.cpp wrappingRectArea). The check
 // uses the projected bounds of the WHOLE area, a sufficient (conservative) bound, not the per-part
 // rectangle legacy multiplies (u_GeometryFunc.pas:757, 790). The rectangle is outside rounding: floor of
-// the left and top, ceil of the right and bottom.
+// the left and top, ceil of the right and bottom. An area cut at the 180 degree meridian is checked part by
+// part.
 std::optional<QString> refusalForAreaSize(const maptype::IMapType& map,
                                           const geo::IGeometryLonLatPolygon& area,
                                           std::span<const quint8> zooms) {
     constexpr qint64 kMaxTiles = std::numeric_limits<qint32>::max();
-    const geo::LonLatRect bounds = area.bounds();
+    // An area cut at the 180 degree meridian is checked part by part: its bounds are the whole width of the
+    // world.
+    std::vector<geo::LonLatRect> boxes;
+    if (const auto* across = dynamic_cast<const geo::GeometryLonLatCrossingPolygon*>(&area)) {
+        for (std::size_t i = 0; i < across->count(); ++i) {
+            boxes.push_back(across->item(i)->bounds());
+        }
+    } else {
+        boxes.push_back(area.bounds());
+    }
     for (const quint8 zoom : zooms) {
-        const geo::DoubleRect rect = map.projectionSet()->zoom(zoom)->lonLatRect2TileRectFloat(bounds);
-        const qint64 width =
-            static_cast<qint64>(std::ceil(rect.right)) - static_cast<qint64>(std::floor(rect.left));
-        const qint64 height =
-            static_cast<qint64>(std::ceil(rect.bottom)) - static_cast<qint64>(std::floor(rect.top));
-        if (width * height > kMaxTiles) {
-            const QString text = Tr::tr("the area is too large at zoom %1 (0-based): more than %2 tiles; "
-                                        "choose a smaller area or lower zooms");
-            return text.arg(static_cast<int>(zoom)).arg(kMaxTiles);
+        for (const geo::LonLatRect& bounds : boxes) {
+            const geo::DoubleRect rect = map.projectionSet()->zoom(zoom)->lonLatRect2TileRectFloat(bounds);
+            const qint64 width =
+                static_cast<qint64>(std::ceil(rect.right)) - static_cast<qint64>(std::floor(rect.left));
+            const qint64 height =
+                static_cast<qint64>(std::ceil(rect.bottom)) - static_cast<qint64>(std::floor(rect.top));
+            if (width * height > kMaxTiles) {
+                const QString text = Tr::tr("the area is too large at zoom %1 (0-based): more than %2 tiles; "
+                                            "choose a smaller area or lower zooms");
+                return text.arg(static_cast<int>(zoom)).arg(kMaxTiles);
+            }
         }
     }
     return std::nullopt;
