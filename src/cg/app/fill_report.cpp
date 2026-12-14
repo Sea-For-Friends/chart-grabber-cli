@@ -30,7 +30,11 @@ core::Result<std::vector<ZoomFill>> fillReport(const maptype::IMapType& map,
         fill.zoom = zoom;
         // The download walk is budgeted by the legacy count (u_DownloadTaskProvider.pas:208-229): a zoom
         // whose count is 0 (area of at most 1 pixel) is not walked at all.
-        const qint64 budget = legacyTileCount(projectionSet->zoom(zoom), area, app);
+        const auto counted = legacyTileCount(projectionSet->zoom(zoom), area, app, stop);
+        if (!counted) {
+            return std::unexpected(counted.error());
+        }
+        const qint64 budget = *counted;
         if (budget == 0) {
             result.push_back(fill);
             continue;

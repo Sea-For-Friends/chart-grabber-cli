@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <memory>
 #include <span>
+#include <typeinfo>
 #include <vector>
 
 namespace cg::geo {
@@ -257,13 +258,14 @@ private:
     std::vector<GeometryLonLatSinglePolygonPtr> items_;
 };
 
-// New code (no legacy unit): an area cut at the 180 degree meridian. Its parts are separate polygons inside
-// +-180, one meeting each edge of the world. It is the multi-polygon it wraps in every respect (hash, bounds,
-// parts), and it tells the tile walk and the tile count to use one rule per part (tile_iterator.h,
-// TileIteratorByParts). It is made by the job's area builder and by a session that was saved with the mark.
-class GeometryLonLatCrossingPolygon final : public IGeometryLonLatMultiPolygon {
+// New code (no legacy unit): a multi-part area of a new job. It is the multi-polygon it wraps in every
+// respect (hash, bounds, parts), and it tells the tile walk and the tile count to use one rule per part
+// (tile_iterator.h, TileIteratorByParts), so that the count, the budget and the walk agree. It is made by the
+// job's area builder and by a session that was saved with the mark; an area without it keeps the legacy sum
+// and walk.
+class GeometryLonLatPartsPolygon : public IGeometryLonLatMultiPolygon {
 public:
-    explicit GeometryLonLatCrossingPolygon(std::shared_ptr<const IGeometryLonLatMultiPolygon> parts) noexcept
+    explicit GeometryLonLatPartsPolygon(std::shared_ptr<const IGeometryLonLatMultiPolygon> parts) noexcept
         : parts_(std::move(parts)) {}
 
     [[nodiscard]] core::HashValue hash() const noexcept override { return parts_->hash(); }
@@ -274,16 +276,28 @@ public:
         return parts_->item(i);
     }
     [[nodiscard]] bool isSameGeometry(const IGeometryLonLat& other) const override {
-        return dynamic_cast<const GeometryLonLatCrossingPolygon*>(&other) != nullptr &&
-               parts_->isSameGeometry(other);
+        return typeid(other) == typeid(*this) && parts_->isSameGeometry(other);
     }
 
 private:
     std::shared_ptr<const IGeometryLonLatMultiPolygon> parts_;
 };
 
+// New code (no legacy unit): an area cut at the 180 degree meridian. Its parts are separate polygons inside
+// +-180, one meeting each edge of the world. Besides the walk of its base class it gets the per-part size
+// guard, the sum of the parts in the `bbox` column and the centre of the MBTiles file inside the area.
+class GeometryLonLatCrossingPolygon final : public GeometryLonLatPartsPolygon {
+public:
+    using GeometryLonLatPartsPolygon::GeometryLonLatPartsPolygon;
+};
+
 [[nodiscard]] inline bool isCrossingArea(const IGeometryLonLat& area) noexcept {
     return dynamic_cast<const GeometryLonLatCrossingPolygon*>(&area) != nullptr;
+}
+
+// The area is walked part by part (a crossing area is one).
+[[nodiscard]] inline bool isPartsArea(const IGeometryLonLat& area) noexcept {
+    return dynamic_cast<const GeometryLonLatPartsPolygon*>(&area) != nullptr;
 }
 
 } // namespace cg::geo

@@ -18,6 +18,9 @@ progress line or `--version` always gets an entry here.
 - The source guides are rewritten. `sources-guide.md` is one path from using ready sources to writing a JSON source with JavaScript, with a worked example on a real map. The new `sources-reference.md`, `sources-javascript-reference.md` and `sources-guide-zmp.md` hold the reference and the notes on SAS.Planet `.zmp` folders. The tutorial is now part of the guide.
 - The progress line of `download` shows the zoom as `--zooms` does (0-based): `--zooms=19-20` prints `z19` and `z20`, not `z20` and `z21`.
 
+### Fixed
+- A new download of an area of several parts (a `.hlg` file with several rings, a route of several parts) no longer leaves tiles out. Before, the count of tiles (the table of `estimate`, `download` and `run`, the progress) could differ from the tiles of the parts when a part ends on the border of a tile, and the download stopped at the count, so tiles of a later part were never requested although the run ended with exit 0. Now the count, the fill report, the prune and the export use the same tiles. A multi-part area is counted by walking its tiles, which takes longer on a large area at a high zoom; Ctrl-C ends the count. A session saved by an earlier version keeps its old count when it is resumed; `--restart` gives it the new rule. A session saved now has a new line, `WalkByParts=1`, that an earlier version ignores.
+
 ## [2026.11.3] — 2026-11-13
 
 ### Added

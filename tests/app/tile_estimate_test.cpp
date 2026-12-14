@@ -14,6 +14,7 @@
 
 #include <gtest/gtest.h>
 
+#include <functional>
 #include <stop_token>
 
 #include "tile_estimate_rig.h"
@@ -473,4 +474,48 @@ TEST_F(TileEstimateTest, T0524_CrossingAreaCountsWhatTheWalkYieldsAndBboxIsTheSu
     EXPECT_EQ((*result)[0].bboxTiles, 2);  // one tile for each part's own box
     EXPECT_EQ((*result)[2].tiles, 96);     // (8 + 4 columns) * 8 rows; the edge at -135 takes no extra column
     EXPECT_EQ((*result)[2].bboxTiles, 96); // the same boxes, summed
+}
+
+namespace {
+
+// Parts inside +-180: two that touch on a tile border (11.25 is a border from zoom 5) and one that overlaps
+// both.
+std::shared_ptr<const cg::geo::IGeometryLonLatPolygon>
+innerParts(const cg::app::AppContext& app,
+           const std::function<std::shared_ptr<const cg::geo::IGeometryLonLatPolygon>(double, double, double,
+                                                                                      double)>& rect) {
+    auto builder = app.lonLatFactory()->makePolygonBuilder();
+    builder.addPolygon(*rect(0, 10, 11.25, 5));
+    builder.addPolygon(*rect(11.25, 10, 22.5, 5));
+    builder.addPolygon(*rect(5, 8, 15, 3));
+    return std::make_shared<const cg::geo::GeometryLonLatPartsPolygon>(
+        std::dynamic_pointer_cast<const cg::geo::IGeometryLonLatMultiPolygon>(builder.makeStaticAndClear()));
+}
+
+} // namespace
+
+// A new job's area of several parts inside +-180, touching and overlapping: the count is what the walk yields
+// at every zoom, so the download, which is budgeted by it, leaves nothing out.
+TEST_F(TileEstimateTest, T0525_PartsAreaCountsWhatTheWalkYieldsWhenPartsTouchAndOverlap) {
+    const auto area =
+        innerParts(app(), [&](double l, double t, double r, double b) { return rect(l, t, r, b); });
+    const auto result = run({0, 3, 5, 6, 7}, area);
+    ASSERT_TRUE(result.has_value());
+    ASSERT_EQ(result->size(), 5U);
+    for (const ZoomEstimate& estimate : *result) {
+        EXPECT_EQ(static_cast<size_t>(estimate.tiles), iterate(estimate.zoom, area).size())
+            << static_cast<int>(estimate.zoom);
+    }
+}
+
+// The count of such an area walks every tile; a stop request ends it.
+TEST_F(TileEstimateTest, T0525_PartsAreaCountStopsOnAStopRequest) {
+    const auto area =
+        innerParts(app(), [&](double l, double t, double r, double b) { return rect(l, t, r, b); });
+    std::stop_source stop;
+    stop.request_stop();
+    const auto projection = map_->projectionSet()->zoom(6);
+    const auto count = cg::app::legacyTileCount(projection, *area, app(), stop.get_token());
+    ASSERT_FALSE(count.has_value());
+    EXPECT_EQ(count.error().code(), cg::core::ErrorCode::Cancelled);
 }

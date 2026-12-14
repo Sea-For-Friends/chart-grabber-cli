@@ -51,9 +51,12 @@ struct ZoomEstimate {
 };
 
 // The legacy tile count of `area` at `zoom` (CalcTileCountInProjectedSinglePolygon, u_GeometryFunc.pas:734);
-// 0 for an empty projected polygon. The download walk is budgeted by this number.
-[[nodiscard]] qint64 legacyTileCount(const geo::ProjectionPtr& projection,
-                                     const geo::IGeometryLonLatPolygon& area, const AppContext& app);
+// 0 for an empty projected polygon. The download walk is budgeted by this number. An area walked part by part
+// (geo::GeometryLonLatPartsPolygon) is counted by that walk, which checks `stop` at every tile; Cancelled
+// then.
+[[nodiscard]] core::Result<qint64> legacyTileCount(const geo::ProjectionPtr& projection,
+                                                   const geo::IGeometryLonLatPolygon& area,
+                                                   const AppContext& app, const std::stop_token& stop = {});
 
 // Per zoom: tiles, bbox tiles, a sample of at most ~500 tiles looked up in the cache, bytes to download.
 // `replace` = --replace: a present tile is requested again (u_ThreadDownloadTiles.pas:322-325) unless

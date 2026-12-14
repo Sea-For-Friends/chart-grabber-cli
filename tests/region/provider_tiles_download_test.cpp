@@ -51,6 +51,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <functional>
 #include <memory>
@@ -693,4 +694,113 @@ TEST(ProviderTilesDownload, T0524_TwoPartsWithoutTheMarkStopAtTheCountAndLeaveOu
         std::ranges::count_if(wanted, [&](const Tile& t) { return !std::ranges::binary_search(got, t); });
     EXPECT_EQ(missing, 8);
     EXPECT_TRUE(std::ranges::any_of(got, [](const Tile& t) { return std::get<1>(t) == 8; }));
+}
+
+namespace {
+
+// Parts inside +-180 that touch a tile border (11.25 is a border from zoom 5) and overlap.
+const std::vector<std::array<double, 4>> kInnerParts{{0, 10, 11.25, 5}, {11.25, 10, 22.5, 5}, {5, 8, 15, 3}};
+
+cg::region::PolygonPtr partsArea(const World& w) {
+    auto builder = w.lonLat->makePolygonBuilder();
+    for (const auto& r : kInnerParts) {
+        builder.addPolygon(*w.rect(r[0], r[1], r[2], r[3]));
+    }
+    const auto multi =
+        std::dynamic_pointer_cast<const cg::geo::IGeometryLonLatMultiPolygon>(builder.makeStaticAndClear());
+    return std::make_shared<const cg::geo::GeometryLonLatPartsPolygon>(multi);
+}
+
+std::vector<Tile> unionOfInnerParts(const World& w, const std::vector<quint8>& zooms) {
+    std::vector<Tile> tiles;
+    for (const auto& r : kInnerParts) {
+        for (const quint8 zoom : zooms) {
+            auto iterator = w.iterators->makeTileIterator(w.map->projectionSet()->zoom(zoom),
+                                                          w.rect(r[0], r[1], r[2], r[3]));
+            PointI tile;
+            while (iterator->next(tile)) {
+                tiles.emplace_back(zoom, tile.x(), tile.y());
+            }
+        }
+    }
+    std::ranges::sort(tiles);
+    tiles.erase(std::unique(tiles.begin(), tiles.end()), tiles.end());
+    return tiles;
+}
+
+} // namespace
+
+// A new job's area of several parts inside +-180 is asked for as the union of its parts, every tile once,
+// with one worker and with four, whatever the count of the older rule would be.
+TEST(ProviderTilesDownload, T0525_PartsAreaRequestsTheUnionOfThePartsOnceAtEveryZoom) {
+    const std::vector<quint8> zooms{0, 1, 2, 3, 4, 5, 6, 7, 8};
+    for (const int split : {1, 4}) {
+        SCOPED_TRACE(split);
+        World w;
+        const std::vector<Tile> expected = unionOfInnerParts(w, zooms);
+        auto& provider = w.start();
+        auto runs = provider.startProcess(partsArea(w), w.params(zooms, split));
+        ASSERT_TRUE(w.subsystem->waitForRequests(expected.size(), kFailureBound));
+        // the workers are joined: no request can come after this point, so the set below is the whole one
+        cancelAndDestroy(runs);
+        const std::vector<Tile> got = tilesOf(w.subsystem->requests());
+        EXPECT_EQ(got.size(), expected.size()); // none twice, none missing, none beyond the expected set
+        EXPECT_EQ(sorted(got), expected);
+    }
+}
+
+// The two parts of the older pinned case, now marked: nothing is left out.
+TEST(ProviderTilesDownload, T0525_TwoPartsWithTheMarkAskForEveryTileOfBothParts) {
+    World w;
+    auto& provider = w.start();
+    const auto multi = std::dynamic_pointer_cast<const cg::geo::IGeometryLonLatMultiPolygon>(twoParts(w));
+    auto runs = provider.startProcess(std::make_shared<const cg::geo::GeometryLonLatPartsPolygon>(multi),
+                                      w.params({6}, 1));
+    const auto wanted = bothHalves(w, {6});
+    ASSERT_TRUE(w.subsystem->waitForRequests(wanted.size(), kFailureBound));
+    cancelAndDestroy(runs);
+    EXPECT_EQ(sorted(tilesOf(w.subsystem->requests())), wanted);
+}
+
+// A session of a multi-part area of a new job (key WalkByParts), saved after ten tiles, continues with the
+// tiles after the tenth and nothing else, by the rule of the parts: the tiles on the touching border are not
+// asked for.
+TEST(ProviderTilesDownload, T0525_ResumeOfAPartsSessionContinuesTheWalkOfAllItsParts) {
+    const std::vector<quint8> zooms{6};
+    std::vector<Tile> all;
+    {
+        World w;
+        auto& provider = w.start();
+        const auto multi = std::dynamic_pointer_cast<const cg::geo::IGeometryLonLatMultiPolygon>(twoParts(w));
+        auto runs = provider.startProcess(std::make_shared<const cg::geo::GeometryLonLatPartsPolygon>(multi),
+                                          w.params(zooms, 1));
+        const std::size_t total = bothHalves(w, zooms).size();
+        ASSERT_TRUE(w.subsystem->waitForRequests(total, kFailureBound));
+        cancelAndDestroy(runs);
+        all = tilesOf(w.subsystem->requests());
+        ASSERT_EQ(all.size(), total);
+    }
+    constexpr int kDone = 10;
+    const auto [zoom, lastX, lastY] = all[kDone - 1];
+    SlsFile file(session(
+        kGuidText,
+        QStringLiteral("Zoom=7\nZoomArr=7\n") +
+            QStringLiteral("PointLon_0=160\nPointLat_0=30\nPointLon_1=180\nPointLat_1=30\nPointLon_2=180\n"
+                           "PointLat_2=-10\nPointLon_3=160\nPointLat_3=-10\nPointLon_4=NAN\nPointLat_4=NAN\n"
+                           "PointLon_5=-180\nPointLat_5=30\nPointLon_6=-135\nPointLat_6=30\nPointLon_7=-135\n"
+                           "PointLat_7=-10\nPointLon_8=-180\nPointLat_8=-10\nWalkByParts=1\n") +
+            QStringLiteral("StartX=%1\nStartY=%2\nLastSuccessfulStartX=%1\nLastSuccessfulStartY=%2\n"
+                           "LastProcessedCount=%3\nProcessed=%3\nWorkersCount=1\nWorkerIndex=0\n")
+                .arg(lastX)
+                .arg(lastY)
+                .arg(kDone)));
+    ASSERT_EQ(zoom, 6);
+    World w;
+    auto& provider = w.start();
+    auto runs = std::vector<DownloadSessionRun>{};
+    runs.push_back(provider.startBySls(file.path, false));
+    const std::size_t rest = all.size() - kDone;
+    ASSERT_TRUE(w.subsystem->waitForRequests(rest, kFailureBound));
+    cancelAndDestroy(runs);
+    EXPECT_EQ(tilesOf(w.subsystem->requests()), std::vector<Tile>(all.begin() + kDone, all.end()));
 }

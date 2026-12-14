@@ -33,13 +33,23 @@ struct Sample {
 
 } // namespace
 
-qint64 legacyTileCount(const geo::ProjectionPtr& projection, const geo::IGeometryLonLatPolygon& area,
-                       const AppContext& app) {
-    if (const auto* across = dynamic_cast<const geo::GeometryLonLatCrossingPolygon*>(&area)) {
-        // One rule per part: a part the projection left nothing of still takes its tile.
-        return geo::TileIteratorDataProvider(projection, nullptr, 1,
-                                             geo::crossingParts(projection, *app.projectedFactory(), *across))
-            .tilesTotal();
+core::Result<qint64> legacyTileCount(const geo::ProjectionPtr& projection,
+                                     const geo::IGeometryLonLatPolygon& area, const AppContext& app,
+                                     const std::stop_token& stop) {
+    if (const auto* parts = dynamic_cast<const geo::GeometryLonLatPartsPolygon*>(&area)) {
+        // One rule per part: the count is the walk (a part the projection left nothing of still takes its
+        // tile).
+        geo::TileIteratorByParts walk(projection,
+                                      geo::crossingParts(projection, *app.projectedFactory(), *parts));
+        qint64 count = 0;
+        geo::PointI tile;
+        while (walk.next(tile)) {
+            if (stop.stop_requested()) {
+                return core::fail(core::ErrorCode::Cancelled, QStringLiteral("estimate stopped"));
+            }
+            ++count;
+        }
+        return count;
     }
     std::vector<geo::DoublePoint> scratch;
     const auto projected = app.projectedFactory()->createPolygonByLonLatPolygon(*projection, area, scratch);
@@ -68,7 +78,11 @@ estimateTiles(const maptype::IMapType& map, const geo::IGeometryLonLatPolygon& a
 
         ZoomEstimate estimate;
         estimate.zoom = zoom;
-        estimate.tiles = legacyTileCount(projection, area, app);
+        const auto count = legacyTileCount(projection, area, app, stop);
+        if (!count) {
+            return std::unexpected(count.error());
+        }
+        estimate.tiles = *count;
         if (const auto* across = dynamic_cast<const geo::GeometryLonLatCrossingPolygon*>(&area)) {
             // an area cut at 180: the rectangles of the parts, not the rectangle round the whole world
             for (std::size_t i = 0; i < across->count(); ++i) {
