@@ -23,10 +23,13 @@
 
 #include <atomic>
 #include <future>
+#include <latch>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <stop_token>
 #include <thread>
+#include <vector>
 
 #include "fixture_path.h"
 
@@ -402,4 +405,52 @@ TEST(SqliteRegionPool, T0531_FolderThatCannotBeMadeIsNamedInTheOpenError) {
         pool->run(path, SqliteRegionPool::EntryKind::Dynamic, true, std::stop_token{}, noop, &openError));
     EXPECT_EQ(openError, QStringLiteral("cannot create folder ") + folder);
     EXPECT_EQ(logLinesWith(root, ("cannot create folder " + folder).toUtf8()), 1);
+}
+
+// Four threads, released together, each create a different region file under one folder chain that does
+// not exist yet (two files in one new folder, two in its new sibling), round after round: every create
+// succeeds at its first attempt, so no failed open is logged. Where the folder creation of the platform
+// is safe between threads by itself this holds without the pool's folder lock too; it is the Windows build
+// in which two unserialised folder creations fail.
+TEST(SqliteRegionPool, T0531_ThreadsCreatingFilesUnderOneNewFolderChainAllSucceed) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString root = dir.path() + QStringLiteral("/");
+    auto pool = makePool(root, /*useVersionFieldInDb=*/true, /*logging=*/true);
+    constexpr int kThreads = 4;
+    constexpr int kRounds = 200;
+
+    std::mutex resultMutex;
+    int created = 0;
+    int called = 0;
+    QStringList openErrors;
+    for (int round = 0; round < kRounds; ++round) {
+        std::latch start(kThreads);
+        std::vector<std::jthread> threads;
+        for (int i = 0; i < kThreads; ++i) {
+            threads.emplace_back([&, round, i] {
+                const QString path =
+                    root + QStringLiteral("r%1/z12/0/%2/%3.0.sqlitedb").arg(round).arg(i / 2).arg(i % 2);
+                bool ranFn = false;
+                QString openError;
+                start.arrive_and_wait();
+                const bool ran = pool->run(
+                    path, SqliteRegionPool::EntryKind::Dynamic, true, std::stop_token{},
+                    [&](SqliteRegionHandler&) { ranFn = true; }, &openError);
+                const std::lock_guard lock(resultMutex);
+                created += (ran && QFileInfo(path).isFile()) ? 1 : 0;
+                called += ranFn ? 1 : 0;
+                if (!openError.isEmpty()) {
+                    openErrors.append(openError);
+                }
+            });
+        }
+    }
+
+    const std::lock_guard lock(resultMutex);
+    EXPECT_EQ(created, kThreads * kRounds);
+    EXPECT_EQ(called, kThreads * kRounds);
+    EXPECT_EQ(openErrors, QStringList());
+    EXPECT_EQ(logLinesWith(root, "\t"), 0); // every logged failure is a line with tab-separated fields
+    EXPECT_EQ(pool->entryCountForTest(), static_cast<std::size_t>(kThreads * kRounds));
 }
