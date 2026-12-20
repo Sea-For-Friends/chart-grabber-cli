@@ -335,3 +335,28 @@ TEST(SqliteRegionTileStorage, UnopenableRegionFileIsAReadErrorAndAMissingOneIsNo
         }
     }
 }
+
+// A tile whose region file could not be created is not saved, and reading it afterwards through the same
+// storage is "no tile", not an error: the file does not exist (z1-z11 and z12+).
+TEST(SqliteRegionTileStorage, T0531_TileOfAFailedCreateReadsAsNotExists) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString root = dir.path() + QStringLiteral("/");
+    ITileStoragePtr storage = build(root);
+    ASSERT_NE(storage, nullptr);
+
+    for (const quint8 zoom : {quint8{5}, quint8{11}}) { // Fixed, Dynamic
+        const QString file = storage->tileFileName(PointI{5, 7}, zoom, nullptr);
+        ASSERT_TRUE(QDir().mkpath(file)); // a folder where the region file belongs: the create fails
+
+        const QByteArray body("\xFF\xD8 tile body");
+        const auto saved = storage->saveTile(PointI{5, 7}, zoom, nullptr, fromPosixSeconds(1700000000),
+                                             "image/jpeg", body, /*overwrite=*/true);
+        ASSERT_TRUE(saved.has_value()) << "zoom " << int(zoom);
+        EXPECT_FALSE(*saved);
+
+        const auto info = storage->tileInfo(PointI{5, 7}, zoom, nullptr, LoadMode::WithoutData);
+        ASSERT_TRUE(info.has_value()) << "zoom " << int(zoom) << ": " << qPrintable(info.error().what());
+        EXPECT_EQ(info->type, TileInfoType::NotExists);
+    }
+}

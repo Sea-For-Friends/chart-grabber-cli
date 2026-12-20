@@ -1599,6 +1599,38 @@ TEST_F(CliEndToEnd, DownloadOverADamagedRegionFileIsExitOneAndSendsNoRequest) {
     EXPECT_EQ(requestCount(), before) << "the damaged file must not look empty (every tile fetched again)";
 }
 
+// One region file of the cache cannot be created during the download (a folder stands where the file of
+// zoom 1 belongs). Its tile is lost; the export of the same process reads the file as absent, not as an
+// error: exit 0, the chart holds the other tiles, the fill report counts one tile missing.
+TEST_F(CliEndToEnd, T0531_RunOverARegionFileThatCannotBeCreatedExportsTheRestWithExitZero) {
+    servePyramid();
+    const QString regionFile = root_.filePath(u"cache/cache_sqlite/cachew3/z2/0/0/0.0.sqlitedb"_s);
+    ASSERT_TRUE(QDir().mkpath(regionFile));
+
+    const Captured c = runCapture(job(u"run"_s, u"Template Map"_s, {u"--format=tsv"_s}));
+    ASSERT_EQ(c.rc, 0) << qPrintable(c.err);
+    EXPECT_EQ(requested(), areaPaths()); // the tile of zoom 1 was fetched, it could not be stored
+    EXPECT_FALSE(c.err.contains(u"error:"_s)) << qPrintable(c.err);
+    EXPECT_TRUE(QFileInfo(regionFile).isDir()); // the obstacle stood there to the end
+
+    QStringList fills;
+    for (const QString& line : c.out.split(u'\n', Qt::SkipEmptyParts)) {
+        if (line.startsWith(u"fill\t"_s)) {
+            fills.push_back(line.section(u'\t', 2, 6)); // zoom, tiles, present, marked missing, missing
+        }
+    }
+    EXPECT_EQ(fills, (QStringList{u"1\t1\t0\t0\t1"_s, u"2\t2\t2\t0\t0"_s, u"3\t6\t6\t0\t0"_s}))
+        << qPrintable(c.out);
+
+    EXPECT_EQ(outFiles(), QStringList{u"base.mbtiles"_s});
+    EXPECT_EQ(rows(outFile()), u"8"_s);
+    EXPECT_EQ(scalar(outFile(), "SELECT count(*) FROM tiles WHERE zoom_level=1"), u"0"_s);
+
+    // the documented exit for missing tiles is `--strict` only
+    const Captured strict = runCapture(job(u"run"_s, u"Template Map"_s, {u"--strict"_s, u"--overwrite"_s}));
+    EXPECT_EQ(strict.rc, 4) << qPrintable(strict.err);
+}
+
 // The cache cell of a `source` record is the CacheType number of the ZMP (a non-default one, so a
 // constant cannot pass), the same as the text table's cache column.
 TEST_F(CliEndToEnd, SourcesTsvCacheCellIsTheZmpCacheType) {

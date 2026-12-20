@@ -8,6 +8,9 @@ progress line or `--version` always gets an entry here.
 
 ## [Unreleased]
 
+### Fixed
+- A download no longer fails at the end with "The chart could not be written" when one file of the tile cache could not be created; the tile counts as missing. The creation of such a file is now tried a second time before the tile is given up.
+
 ## [2026.12.1] — 2026-12-15
 
 ### Added

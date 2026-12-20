@@ -81,9 +81,11 @@ public:
     // signalled (ports AOper.IsOperationCancelled; a Fixed entry checks it first, a Dynamic one only
     // before opening). A Fixed entry may also return false for an existing, readable file (cached failed
     // open). `forWrite` ports AForceMakeDB: only then is a missing file created, after ForceDirectories of
-    // its folder. When `openError` is given and false is returned because the open of an existing file
-    // failed (also a failed open cached by a Fixed entry), it receives the handler's failure text; it is
-    // left untouched for every other reason of a false return.
+    // its folder; a create that left no file is tried once more (not in legacy). When `openError` is given
+    // and false is returned because the open of an existing file failed (also a failed open cached by a
+    // Fixed entry) or because this call could not create the file, it receives the handler's failure text
+    // (a text naming the folder when the folder could not be made); a later read of the still absent file
+    // receives an empty text. It is left untouched when `stop` is signalled.
     bool run(const QString& dbPath, EntryKind kind, bool forWrite, const std::stop_token& stop,
              const std::function<void(SqliteRegionHandler&)>& fn, QString* openError = nullptr);
 

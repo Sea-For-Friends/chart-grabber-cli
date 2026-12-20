@@ -17,6 +17,7 @@
 #include <QFileInfo>
 #include <QString>
 #include <QTemporaryDir>
+#include <QtLogging>
 
 #include <gtest/gtest.h>
 
@@ -39,12 +40,34 @@ using cg::storage::sqlite::SqliteRegionSchema;
 
 namespace {
 
-std::shared_ptr<SqliteRegionPool> makePool(const QString& root, bool useVersionFieldInDb = true) {
+std::shared_ptr<SqliteRegionPool> makePool(const QString& root, bool useVersionFieldInDb = true,
+                                           bool logging = false) {
     auto schema = std::make_shared<SqliteRegionSchema>(root, QByteArray("image/jpg"),
-                                                       std::make_shared<MapVersionFactory>(),
-                                                       /*logging=*/false);
+                                                       std::make_shared<MapVersionFactory>(), logging);
     return std::make_shared<SqliteRegionPool>(std::move(schema), useVersionFieldInDb,
                                               /*readOnly=*/false);
+}
+
+// How many lines of <root>sqlite.log carry `text` (one line per logged failure of an open).
+int logLinesWith(const QString& root, const QByteArray& text) {
+    QFile log(root + QStringLiteral("sqlite.log"));
+    if (!log.open(QIODevice::ReadOnly)) {
+        return 0;
+    }
+    int count = 0;
+    for (const QByteArray& line : log.readAll().split('\n')) {
+        count += line.contains(text) ? 1 : 0;
+    }
+    return count;
+}
+
+// Removes the folder that stands where the region file belongs as soon as the first failed create is
+// logged (the pool logs on the calling thread, between its two attempts).
+QString obstacleToRemove; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+void removeObstacleOnOpenFailure(QtMsgType, const QMessageLogContext&, const QString& message) {
+    if (message.contains(QStringLiteral("unable to open database file"))) {
+        QDir().rmdir(obstacleToRemove);
+    }
 }
 
 } // namespace
@@ -274,4 +297,109 @@ TEST(SqliteRegionPool, FixedEntryFailedCreateIsRetriedAndThenReadable) {
     EXPECT_TRUE(pool->run(path, fixed, true, std::stop_token{}, noop)); // creates the file
     EXPECT_TRUE(QFileInfo::exists(path));
     EXPECT_TRUE(pool->run(path, fixed, false, std::stop_token{}, noop)); // readable at once
+}
+
+// A create that fails (a folder stands where the region file belongs) hands its failure text to that write
+// only: the file is still absent, so the next read is "no file" without a text, as in legacy
+// (u_TileStorageSQLiteHelper.pas:242-248), for a z1-z11 entry and a z12+ one.
+TEST(SqliteRegionPool, T0531_ReadAfterAFailedCreateIsAbsentWithoutAnOpenError) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString root = dir.path() + QStringLiteral("/");
+    auto pool = makePool(root);
+    const auto noop = [](SqliteRegionHandler&) {};
+    int zoomFolder = 1;
+    for (const auto kind : {SqliteRegionPool::EntryKind::Fixed, SqliteRegionPool::EntryKind::Dynamic}) {
+        const QString path = root + QStringLiteral("z%1/0/0/0.0.sqlitedb").arg(zoomFolder++);
+        ASSERT_TRUE(QDir().mkpath(path)); // the obstacle
+
+        QString writeError;
+        EXPECT_FALSE(pool->run(path, kind, true, std::stop_token{}, noop, &writeError));
+        EXPECT_EQ(writeError, QStringLiteral("unable to open database file ( error code: 14)"));
+
+        QString readError = QStringLiteral("untouched");
+        EXPECT_FALSE(pool->run(path, kind, false, std::stop_token{}, noop, &readError));
+        EXPECT_EQ(readError, QString()) << qPrintable(path);
+
+        // the obstacle gone: the next write creates the file, the read after it finds it
+        ASSERT_TRUE(QDir().rmdir(path));
+        EXPECT_TRUE(pool->run(path, kind, true, std::stop_token{}, noop));
+        EXPECT_TRUE(pool->run(path, kind, false, std::stop_token{}, noop));
+    }
+}
+
+// The create of a file that does not exist is tried twice, the open of a file that exists once.
+TEST(SqliteRegionPool, T0531_FailedCreateIsTriedTwiceAndAFailedOpenOfAnExistingFileOnce) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString root = dir.path() + QStringLiteral("/");
+    auto pool = makePool(root, /*useVersionFieldInDb=*/true, /*logging=*/true);
+    const auto noop = [](SqliteRegionHandler&) {};
+    const auto dynamic = SqliteRegionPool::EntryKind::Dynamic;
+
+    const QString obstacle = root + QStringLiteral("z12/0/0/0.0.sqlitedb");
+    ASSERT_TRUE(QDir().mkpath(obstacle));
+    EXPECT_FALSE(pool->run(obstacle, dynamic, true, std::stop_token{}, noop));
+    EXPECT_EQ(logLinesWith(root, "unable to open database file"), 2);
+
+    const QString damaged = root + QStringLiteral("z12/0/0/1.0.sqlitedb");
+    {
+        QFile f(damaged);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+        f.write(QByteArray(4096, 'x'));
+    }
+    QString openError;
+    EXPECT_FALSE(pool->run(damaged, dynamic, true, std::stop_token{}, noop, &openError));
+    EXPECT_EQ(openError, QStringLiteral("file is not a database ( error code: 26)"));
+    EXPECT_EQ(logLinesWith(root, "file is not a database"), 1);
+}
+
+// The second attempt of a create succeeds once the cause of the first failure is gone: the write runs and
+// the file exists.
+TEST(SqliteRegionPool, T0531_SecondAttemptOfACreateSucceedsWhenTheObstacleIsGone) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString root = dir.path() + QStringLiteral("/");
+    auto pool = makePool(root);
+    const QString path = root + QStringLiteral("z1/0/0/0.0.sqlitedb");
+    ASSERT_TRUE(QDir().mkpath(path)); // the obstacle
+
+    obstacleToRemove = path;
+    const QtMessageHandler previous = qInstallMessageHandler(removeObstacleOnOpenFailure);
+    bool called = false;
+    QString openError = QStringLiteral("untouched");
+    const bool ran = pool->run(
+        path, SqliteRegionPool::EntryKind::Fixed, true, std::stop_token{},
+        [&](SqliteRegionHandler&) { called = true; }, &openError);
+    qInstallMessageHandler(previous);
+
+    EXPECT_TRUE(ran);
+    EXPECT_TRUE(called);
+    EXPECT_EQ(openError, QStringLiteral("untouched"));
+    EXPECT_TRUE(QFileInfo(path).isFile());
+    EXPECT_TRUE(pool->run(path, SqliteRegionPool::EntryKind::Fixed, false, std::stop_token{},
+                          [](SqliteRegionHandler&) {})); // readable at once
+}
+
+// The folder of a new region file cannot be made (a file stands where one of its parents belongs): the
+// failure text of that write names the folder.
+TEST(SqliteRegionPool, T0531_FolderThatCannotBeMadeIsNamedInTheOpenError) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString root = dir.path() + QStringLiteral("/");
+    auto pool = makePool(root, /*useVersionFieldInDb=*/true, /*logging=*/true);
+    ASSERT_TRUE(QDir().mkpath(root + QStringLiteral("z13/7")));
+    {
+        QFile f(root + QStringLiteral("z13/7/Город"));
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+    }
+    const QString folder = QDir(root).absolutePath() + QStringLiteral("/z13/7/Город/3");
+    const QString path = folder + QStringLiteral("/1.2.sqlitedb");
+    const auto noop = [](SqliteRegionHandler&) {};
+
+    QString openError;
+    EXPECT_FALSE(
+        pool->run(path, SqliteRegionPool::EntryKind::Dynamic, true, std::stop_token{}, noop, &openError));
+    EXPECT_EQ(openError, QStringLiteral("cannot create folder ") + folder);
+    EXPECT_EQ(logLinesWith(root, ("cannot create folder " + folder).toUtf8()), 1);
 }
