@@ -8,6 +8,9 @@ progress line or `--version` always gets an entry here.
 
 ## [Unreleased]
 
+### Fixed
+- A download no longer loses tiles or fails at the end with "The chart could not be written" when two download threads create the same new cache folder at once (Windows); a cache file that still cannot be created counts as one missing tile.
+
 ## [2026.12.1] — 2026-12-15
 
 ### Added

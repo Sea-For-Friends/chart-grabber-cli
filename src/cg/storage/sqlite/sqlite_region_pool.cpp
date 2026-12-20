@@ -94,6 +94,24 @@ std::shared_ptr<RegionEntry> SqliteRegionPool::entryFor(const QString& dbPath) {
     return slot;
 }
 
+namespace {
+
+// Delphi FileExists: a folder of that name is not a file.
+[[nodiscard]] bool isRegionFile(const QString& dbPath) {
+    const QFileInfo info(dbPath);
+    return info.exists() && !info.isDir();
+}
+
+} // namespace
+
+// Not in legacy (Helper.pas:250 calls ForceDirectories with no lock): QDir::mkpath on Windows returns false
+// and makes nothing when another thread creates the same new folder chain at the same moment, and the open
+// of the new file then fails. The per-file mutex does not prevent that for two files of one new folder.
+bool SqliteRegionPool::makeFolder(const QString& folder) {
+    const core::WriteLock lock(folderMutex_);
+    return QDir().mkpath(folder);
+}
+
 // Ports GetFixedHandler (List.pas:489-566) / GetDynHandler (:334-449) plus InternalHandlerFactory
 // (u_TileStorageSQLiteHelper.pas:216-273). Caller holds entry.mutex. Never loops.
 SqliteRegionHandler* SqliteRegionPool::handlerLocked(RegionEntry& entry, const QString& dbPath,
@@ -114,21 +132,25 @@ SqliteRegionHandler* SqliteRegionPool::handlerLocked(RegionEntry& entry, const Q
         return entry.handler.get();
     }
     if (entry.notFound && !forWrite && !ignoreNotFound) {
-        return nullptr; // remembered absence: no stat on every read (List.pas:361, :535-538)
+        // Remembered absence: no stat on every read (List.pas:361, :535-538). The file is absent, so the
+        // failure text of an earlier create that failed is not the answer to this read.
+        entry.openError.clear();
+        return nullptr;
     }
 
     // InternalHandlerFactory
     const QFileInfo info(dbPath);
-    const bool missing = !(info.exists() && !info.isDir()); // Delphi FileExists
+    const bool missing = !isRegionFile(dbPath);
     if (!ignoreNotFound) {
         entry.notFound = missing; // a scan's lease must not change what Fixed run() sees
     }
+    const QString folder = info.absolutePath();
     if (missing) {
         entry.openError.clear();
         if (readOnly_ || !forWrite) {
             return nullptr;
         }
-        QDir().mkpath(info.absolutePath()); // ForceDirectories(ExtractFilePath(path))
+        makeFolder(folder); // ForceDirectories(ExtractFilePath(path)), result not read as in legacy
     }
     if (stop.stop_requested()) {
         if (fixed) { // Helper.pas:253-256 returns nil and the list goes to state 2 (:531-532)
@@ -138,11 +160,25 @@ SqliteRegionHandler* SqliteRegionPool::handlerLocked(RegionEntry& entry, const Q
         return nullptr;
     }
     if (!entry.handler) {
-        auto handler =
-            std::make_unique<SqliteRegionHandler>(schema_, dbPath, useVersionFieldInDb_, readOnly_);
-        entry.openError = handler->openError();
-        if (handler->isOpened()) {
-            entry.handler = std::move(handler);
+        const auto open = [&] {
+            auto handler =
+                std::make_unique<SqliteRegionHandler>(schema_, dbPath, useVersionFieldInDb_, readOnly_);
+            entry.openError = handler->openError();
+            if (handler->isOpened()) {
+                entry.handler = std::move(handler);
+            }
+        };
+        open();
+        // Not in legacy (Helper.pas:250, :258-271 ignore the result of ForceDirectories and try once): a
+        // create that left no file is tried once more, folder included: another process may be creating
+        // the same folders (makeFolder serialises only the threads of this pool).
+        if (!entry.handler && missing && !isRegionFile(dbPath)) {
+            const bool folderMade = makeFolder(folder);
+            open();
+            if (!entry.handler && !folderMade) {
+                entry.openError = QStringLiteral("cannot create folder %1").arg(folder);
+                schema_->logError(SqliteRegionSchema::LogKind::Init, entry.openError);
+            }
         }
     }
     if (fixed) {

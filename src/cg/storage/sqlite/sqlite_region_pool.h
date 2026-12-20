@@ -81,9 +81,13 @@ public:
     // signalled (ports AOper.IsOperationCancelled; a Fixed entry checks it first, a Dynamic one only
     // before opening). A Fixed entry may also return false for an existing, readable file (cached failed
     // open). `forWrite` ports AForceMakeDB: only then is a missing file created, after ForceDirectories of
-    // its folder. When `openError` is given and false is returned because the open of an existing file
-    // failed (also a failed open cached by a Fixed entry), it receives the handler's failure text; it is
-    // left untouched for every other reason of a false return.
+    // its folder (one folder creation at a time in this pool, whatever the file: two threads that make the
+    // same new folder chain at once can each be told it failed); a create that left no file is tried once
+    // more (not in legacy), which also covers another process making the same folders. When `openError` is
+    // given and false is returned because the open of an existing file failed (also a failed open cached by a
+    // Fixed entry) or because this call could not create the file, it receives the handler's failure text
+    // (a text naming the folder when the folder could not be made); a later read of the still absent file
+    // receives an empty text. It is left untouched when `stop` is signalled.
     bool run(const QString& dbPath, EntryKind kind, bool forWrite, const std::stop_token& stop,
              const std::function<void(SqliteRegionHandler&)>& fn, QString* openError = nullptr);
 
@@ -117,6 +121,8 @@ private:
     void checkUseTimeUpdated(); // legacy TListenerTTLCheck.CheckUseTimeUpdated
     SqliteRegionHandler* handlerLocked(RegionEntry& entry, const QString& dbPath, EntryKind kind,
                                        bool forWrite, bool ignoreNotFound, const std::stop_token& stop);
+    // ForceDirectories of the folder of a new region file, under folderMutex_.
+    bool makeFolder(const QString& folder);
 
     std::shared_ptr<SqliteRegionSchema> schema_;
     bool useVersionFieldInDb_;
@@ -130,6 +136,10 @@ private:
 
     mutable core::Mutex mapMutex_; // ports FDynamicSync / the list holder locks
     std::unordered_map<QString, std::shared_ptr<RegionEntry>> map_;
+
+    // Not in legacy. Held only while a folder is created (never while a region file is opened), with the
+    // mutex of the region file already held; nothing else is locked under it.
+    core::Mutex folderMutex_;
 };
 
 } // namespace cg::storage::sqlite
