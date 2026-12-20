@@ -17,7 +17,7 @@
 #include <QFileInfo>
 #include <QString>
 #include <QTemporaryDir>
-#include <QtLogging>
+#include <QtGlobal>
 
 #include <gtest/gtest.h>
 
